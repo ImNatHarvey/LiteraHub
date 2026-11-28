@@ -15,7 +15,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
     private Form? _popup;
     private readonly bool _accountMode;
     public string[] StatusOptions => _accountMode
-        ? new[] { "All", "Active", "Pending", "No Account", "Archived", "Rejected" }
+        ? new[] { "All", "Active", "Pending", "No Account", "Disabled", "Rejected" }
         : new[] { "All", "Active", "Archived" };
     public int StatusIndex { get; private set; }
     public int GenderIndex { get; private set; }

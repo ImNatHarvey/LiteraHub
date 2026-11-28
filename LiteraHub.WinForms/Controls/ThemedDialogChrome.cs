@@ -63,8 +63,12 @@ public static class ThemedDialogChrome
         {
             if (form.IsDisposed || form.Disposing) return;
             close?.SetSurfaceColor(Theme.Colors.Background);
+            SemanticActionStyle.ApplyDialogActions(form);
             form.Invalidate();
         }
+        // Attach is often called before the dialog adds its footer controls.
+        form.Load += (_, _) => SemanticActionStyle.ApplyDialogActions(form);
+        form.Shown += (_, _) => SemanticActionStyle.ApplyDialogActions(form);
         Theme.Changed += OnThemeChanged;
         form.Disposed += (_, _) => Theme.Changed -= OnThemeChanged;
     }

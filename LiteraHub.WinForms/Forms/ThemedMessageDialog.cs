@@ -128,9 +128,12 @@ public sealed class ThemedMessageDialog : Form
             Padding = Padding.Empty
         };
 
-        _confirm = new Button
+        _confirm = new CenteredIconButton
         {
             Text = confirmText,
+            TextOnly = true,
+            IconChar = IconChar.None,
+            Font = Theme.BodyStrong,
             Size = new Size(120, 38),
             FlatStyle = FlatStyle.Flat,
             Cursor = Cursors.Hand,
@@ -138,10 +141,13 @@ public sealed class ThemedMessageDialog : Form
             Margin = new Padding(8, 4, 0, 0)
         };
 
-        _cancel = new Button
+        _cancel = new CenteredIconButton
         {
             Text = "Cancel",
-            Size = new Size(105, 38),
+            TextOnly = true,
+            IconChar = IconChar.None,
+            Font = Theme.BodyStrong,
+            Size = new Size(120, 38),
             FlatStyle = FlatStyle.Flat,
             Cursor = Cursors.Hand,
             DialogResult = DialogResult.Cancel,
@@ -347,20 +353,11 @@ public sealed class ThemedMessageDialog : Form
             ? c.Danger
             : c.Accent;
 
-        _confirm.BackColor = _danger
-            ? c.Danger
-            : c.Accent;
-
-        _confirm.ForeColor = _danger
-            ? Color.White
-            : c.OnAccent;
-
-        _confirm.FlatAppearance.BorderSize = 0;
-
-        _cancel.BackColor = c.Surface;
-        _cancel.ForeColor = c.Text;
-        _cancel.FlatAppearance.BorderColor = c.Border;
-        _cancel.FlatAppearance.BorderSize = 1;
+        // Explicit action names take precedence over the warning symbol. Archive and
+        // Disable remain neutral; unclassified dangerous confirmations remain red.
+        SemanticActionStyle.Apply(_confirm, SemanticActionStyle.Classify(_confirm) ??
+            (_danger ? SemanticAction.Danger : SemanticAction.Accent));
+        SemanticActionStyle.Apply(_cancel, SemanticAction.Cancel);
     }
 
     protected override void Dispose(bool disposing)

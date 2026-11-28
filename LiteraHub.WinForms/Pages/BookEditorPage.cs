@@ -1526,6 +1526,7 @@ public sealed class BookEditorPage : ThemedUserControl
         _total.RefreshTheme();
         _available.RefreshTheme();
         _scrollbar.RefreshTheme();
+        _actionFooter.ApplyActionStyles();
 
         ArrangeForm();
         PositionViewValues();

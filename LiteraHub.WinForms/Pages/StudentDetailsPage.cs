@@ -801,7 +801,8 @@ public sealed class StudentDetailsPage : ThemedUserControl
         if (_original is null || _busy) return;
         bool active = !_original.IsActive;
         if (!ThemedMessageDialog.Confirm(FindForm(), active ? "Restore Student" : "Archive Student",
-                $"Do you want to {(active ? "restore" : "archive")} this student?", danger: !active,
+                active ? "Restore this student record? An account disabled by this record's archival will be enabled if eligible. Other disabled accounts stay disabled."
+                    : "Archive this student record? Any currently active linked account will be disabled and existing sessions will end. Borrowing history is retained.", danger: !active,
                 confirmText: active ? "Restore" : "Archive")) return;
         _busy = true;
         _archive.Enabled = false;
@@ -961,6 +962,7 @@ public sealed class StudentDetailsPage : ThemedUserControl
         _delete.FlatAppearance.BorderSize = 0;
         _delete.FlatAppearance.MouseOverBackColor = ControlPaint.Dark(deleteRed, 0.12f);
         _delete.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(deleteRed, 0.23f);
+        _actionFooter.ApplyActionStyles();
         // Shared DetailsPageHeader refreshes itself when the theme changes.
         _avatar.Invalidate();
         ArrangeForm();

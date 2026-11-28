@@ -11,6 +11,9 @@ public sealed class CenteredIconButton : IconButton
 {
     private bool _hovered, _pressed;
 
+    [System.ComponentModel.DefaultValue(false)]
+    public bool TextOnly { get; set; }
+
     protected override void OnMouseEnter(EventArgs e)
     { base.OnMouseEnter(e); _hovered = true; Invalidate(); }
     protected override void OnMouseLeave(EventArgs e)
@@ -43,7 +46,7 @@ public sealed class CenteredIconButton : IconButton
             g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
         }
 
-        var icon = Image;
+        var icon = TextOnly || IconChar == IconChar.None ? null : Image;
         int iconWidth = icon is null ? 0 : Math.Min(IconSize, Math.Max(0, Height - 8));
         var layout = IconButtonContent.Layout(g, ClientSize, Font, Text, iconWidth);
         if (icon is not null && layout.Icon.Width > 0)
@@ -51,7 +54,15 @@ public sealed class CenteredIconButton : IconButton
             if (Enabled) g.DrawImage(icon, layout.Icon);
             else ControlPaint.DrawImageDisabled(g, icon, layout.Icon.X, layout.Icon.Y, background);
         }
-        if (layout.Text.Width > 0)
+        if (icon is null)
+        {
+            var textBounds = new Rectangle(4, 0, Math.Max(0, Width - 8), Height);
+            if (textBounds.Width > 0)
+                TextRenderer.DrawText(g, Text, Font, textBounds,
+                    Enabled ? ForeColor : colors.TextMuted,
+                    IconButtonContent.Flags | TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
+        }
+        else if (layout.Text.Width > 0)
             TextRenderer.DrawText(g, Text, Font, layout.Text,
                 Enabled ? ForeColor : colors.TextMuted, IconButtonContent.Flags | TextFormatFlags.EndEllipsis);
         if (Focused && ShowFocusCues && Width > 8 && Height > 8)

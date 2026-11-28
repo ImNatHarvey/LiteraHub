@@ -32,6 +32,7 @@ public sealed class StudentAccountRow
     public string? Username { get; set; }
     public string? RoleName { get; set; }
     public bool AccountActive { get; set; }
+    public bool DisabledByStudentArchive { get; set; }
     public bool RoleActive { get; set; }
     public bool RoleSystem { get; set; }
     public bool IsSystemOwner { get; set; }
@@ -42,7 +43,7 @@ public sealed class StudentAccountRow
     public int? PendingRegistrationId { get; set; }
     public bool IsStudentAccount => UserId.HasValue && StudentAccountPolicy.IsStudentRole(RoleName) && RoleSystem && !IsSystemOwner;
     public string AccountStatus => UserId is null ? (PendingRegistrationId.HasValue ? "Pending review" : "No account") :
-        !IsStudentAccount ? "Identity conflict" : !StudentActive ? "Student archived" : !AccountActive ? "Archived" : !RoleActive ? "Role unavailable" :
+        !IsStudentAccount ? "Identity conflict" : !StudentActive ? "Student archived" : !AccountActive ? "Disabled" : !RoleActive ? "Role unavailable" :
         LoginLocked ? "Login locked" : RecoveryLocked ? "Recovery locked" : MustChangePassword ? "Password change required" : "Active";
 }
 
@@ -196,6 +197,7 @@ public sealed class StudentAccountRepository(IDbConnectionFactory factory, IPass
             SELECT s.StudentId,s.StudentNo,CONCAT_WS(' ',s.FirstName,NULLIF(s.MiddleName,''),s.LastName) AS FullName,
                 s.IsActive AS StudentActive,u.UserId,u.Username,r.Name AS RoleName,
                 COALESCE(u.IsActive,0) AS AccountActive,COALESCE(r.IsActive,0) AS RoleActive,
+                COALESCE(u.DisabledByStudentArchive,0) AS DisabledByStudentArchive,
                 COALESCE(r.IsSystem,0) AS RoleSystem,COALESCE(u.IsSystemOwner,0) AS IsSystemOwner,
                 COALESCE(u.MustChangePassword,0) AS MustChangePassword,
                 CAST(CASE WHEN u.LoginLockedUntil>SYSUTCDATETIME() THEN 1 ELSE 0 END AS BIT) AS LoginLocked,
@@ -217,7 +219,7 @@ public sealed class StudentAccountRepository(IDbConnectionFactory factory, IPass
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
         await AuthorizeAsync(db, tx, actor);
         int changed = await db.ExecuteAsync("""
-            UPDATE u SET IsActive=@active,SessionVersion=SessionVersion+1
+            UPDATE u SET IsActive=@active,DisabledByStudentArchive=0,SessionVersion=SessionVersion+1
             FROM dbo.Users u JOIN dbo.Roles r ON r.RoleId=u.RoleId JOIN dbo.Students s ON s.StudentId=u.StudentId
             WHERE u.UserId=@userId AND u.IsActive<>@active AND u.IsSystemOwner=0 AND r.Name=N'Borrower' AND r.IsSystem=1
                 AND (@active=0 OR (s.IsActive=1 AND r.IsActive=1));

@@ -10,7 +10,7 @@ public sealed class StudentProvisionDialog : Form
         Text = "I have verified the student's identity and enrollment in person.",
         AutoSize = false
     };
-    private readonly Button _save = new() { FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Enabled = false };
+    private readonly CenteredIconButton _save = new() { TextOnly = true, IconChar = FontAwesome.Sharp.IconChar.None, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Enabled = false };
 
     public StudentProvisionDialog(string studentNo, string fullName, bool approval)
     {
@@ -41,23 +41,23 @@ public sealed class StudentProvisionDialog : Form
         _verified.Bounds = new Rectangle(24, 210, 462, 40);
         _save.Text = approval ? "Approve" : "Create Account";
         _save.Font = Theme.BodyStrong;
-        _save.Bounds = new Rectangle(306, 260, 180, 38);
-        _save.BackColor = Color.FromArgb(34, 139, 86);
-        _save.ForeColor = Color.White;
-        _save.FlatAppearance.BorderSize = 0;
-        _save.FlatAppearance.MouseOverBackColor = ControlPaint.Light(_save.BackColor, .08f);
-        _save.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(_save.BackColor, .12f);
-        var cancel = new Button
+        _save.Bounds = new Rectangle(326, 260, 160, 38);
+        // CenteredIconButton paints its own border-free surface rather than the
+        // native default-button outline; keyboard focus remains visible inside it.
+        SemanticActionStyle.Apply(_save, SemanticAction.Positive);
+        var cancel = new CenteredIconButton
         {
             Text = "Cancel",
+            TextOnly = true,
+            IconChar = FontAwesome.Sharp.IconChar.None,
+            Font = Theme.BodyStrong,
             DialogResult = DialogResult.Cancel,
             FlatStyle = FlatStyle.Flat,
             BackColor = c.Surface,
             ForeColor = c.Text,
-            Bounds = new Rectangle(24, 260, 106, 38)
+            Bounds = new Rectangle(158, 260, 160, 38)
         };
-        cancel.FlatAppearance.BorderColor = c.Border;
-        cancel.FlatAppearance.MouseOverBackColor = c.SurfaceAlt;
+        SemanticActionStyle.Apply(cancel, SemanticAction.Cancel);
         Controls.AddRange(new Control[] { title, identity, hint, _verified, _save, cancel });
         ThemedDialogChrome.Attach(this, title, addCloseButton: true);
         _verified.CheckedChanged += (_, _) => _save.Enabled = _verified.Checked;

@@ -32,8 +32,8 @@ public static class IconButtonContent
         var g = e.Graphics;
         var previous = g.SmoothingMode;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        Color iconColor = !button.Enabled ? c.TextMuted : kind == 2 ? Color.White :
-            kind == 0 || restoring ? Color.FromArgb(118, 235, 173) : c.TextMuted;
+        Color iconColor = !button.Enabled ? c.TextMuted : kind == 1 && !restoring
+            ? c.TextMuted : button.ForeColor;
         var layout = Layout(g, button.ClientSize, button.Font, label, 22);
         int cx = layout.Icon.Left + layout.Icon.Width / 2;
         int cy = button.Height / 2;

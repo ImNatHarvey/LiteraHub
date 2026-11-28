@@ -9,7 +9,7 @@ namespace LiteraHub.WinForms.Controls;
 /// <summary>
 /// Reusable geometry and theme surface for a details-page action footer.
 /// The hosting page owns button click handlers, visibility, permissions,
-/// accessible names, icon painting, and button color policies.
+/// accessible names and icon painting. SemanticActionStyle owns action colors.
 /// </summary>
 public sealed class DetailsActionFooter : Panel
 {
@@ -52,6 +52,15 @@ public sealed class DetailsActionFooter : Panel
         ArrangeActions();
     }
 
+    public void ApplyActionStyles()
+    {
+        if (IsDisposed || Disposing) return;
+        if (_delete is not null) SemanticActionStyle.Apply(_delete, SemanticActionStyle.Classify(_delete) ?? SemanticAction.Danger);
+        if (_archive is not null) SemanticActionStyle.Apply(_archive, SemanticActionStyle.Classify(_archive) ?? SemanticAction.Neutral);
+        if (_primary is not null) SemanticActionStyle.Apply(_primary, SemanticActionStyle.Classify(_primary) ?? SemanticAction.Accent);
+        if (_cancel is not null) SemanticActionStyle.Apply(_cancel, SemanticAction.Cancel);
+    }
+
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
@@ -70,6 +79,7 @@ public sealed class DetailsActionFooter : Panel
         _arranging = true;
         try
         {
+            ApplyActionStyles();
             if (UseBookSizing)
             {
                 ArrangeBookActions(width);
@@ -161,6 +171,7 @@ public sealed class DetailsActionFooter : Panel
     {
         if (IsDisposed || Disposing) return;
         BackColor = Theme.Colors.Background;
+        ApplyActionStyles();
         Invalidate();
     }
 

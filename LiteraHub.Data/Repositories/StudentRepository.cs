@@ -2,6 +2,7 @@ using System.Data;
 using Dapper;
 using LiteraHub.Core.Interfaces;
 using LiteraHub.Core.Models;
+using LiteraHub.Core.Security;
 
 namespace LiteraHub.Data.Repositories;
 
@@ -150,40 +151,61 @@ public sealed class StudentRepository : IStudentRepository
 
     public async Task<bool> SetActiveAsync(int studentId, bool isActive)
     {
+        var actor = _session.Current ?? throw new UnauthorizedAccessException("Sign in first.");
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync(IsolationLevel.Serializable);
-        const string sql = """
-            UPDATE dbo.Students SET IsActive = @IsActive
-            WHERE StudentId = @StudentId;
-            """;
-        int affected = await conn.ExecuteAsync(sql, new
+        // Record membership actions include their approved account lifecycle effects.
+        // Recheck current staff grants in the transaction before touching either record.
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.StudentsArchiveRestore, RolePermission.StudentsView);
+        bool? previous = await conn.QuerySingleOrDefaultAsync<bool?>("""
+            SELECT IsActive FROM dbo.Students WITH (UPDLOCK,HOLDLOCK) WHERE StudentId=@studentId;
+            """, new { studentId }, tx);
+        if (!previous.HasValue) return false;
+        if (previous.Value == isActive)
         {
-            StudentId = studentId,
-            IsActive = isActive
-        }, tx);
-        if (affected > 0)
-        {
-            if (!isActive)
-            {
-                var disabled = await conn.QueryAsync<int>("""
-                    UPDATE u SET IsActive=0,SessionVersion=SessionVersion+1
-                    OUTPUT INSERTED.UserId
-                    FROM dbo.Users u JOIN dbo.Roles r ON r.RoleId=u.RoleId
-                    WHERE u.StudentId=@studentId AND r.Name=N'Borrower' AND r.IsSystem=1 AND u.IsSystemOwner=0 AND u.IsActive=1;
-                    """, new { studentId }, tx);
-                foreach (int userId in disabled)
-                    await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.StudentAccounts, AuditAction.Archived, userId));
-                var expired = await conn.QueryAsync<int>("""
-                    UPDATE dbo.StudentRegistrations SET Status='Expired',ReviewedAt=SYSUTCDATETIME(),DecisionCode='Expired'
-                    OUTPUT INSERTED.RegistrationId WHERE StudentId=@studentId AND Status='Pending';
-                    """, new { studentId }, tx);
-                foreach (int registrationId in expired)
-                    await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.StudentAccounts, AuditAction.RegistrationExpired, registrationId));
-            }
-            await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Students, (isActive ? AuditAction.Restored : AuditAction.Archived), studentId));
+            await tx.CommitAsync();
+            return true;
         }
+        await conn.ExecuteAsync("UPDATE dbo.Students SET IsActive=@isActive WHERE StudentId=@studentId;",
+            new { studentId, isActive }, tx);
+        if (!isActive)
+        {
+            // Only accounts that were actually active are marked for automatic restoration.
+            // Independent disables (including legacy pre-V16 disables) remain untouched.
+            var disabled = await conn.QueryAsync<int>("""
+                UPDATE u SET IsActive=0,DisabledByStudentArchive=1,SessionVersion=SessionVersion+1
+                OUTPUT INSERTED.UserId
+                FROM dbo.Users u JOIN dbo.Roles r ON r.RoleId=u.RoleId
+                WHERE u.StudentId=@studentId AND r.Name=N'Borrower' AND r.IsSystem=1
+                    AND u.IsSystemOwner=0 AND u.IsActive=1;
+                """, new { studentId }, tx);
+            foreach (int userId in disabled)
+                await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.StudentAccounts, AuditAction.Archived, userId));
+            var expired = await conn.QueryAsync<int>("""
+                UPDATE dbo.StudentRegistrations SET Status='Expired',ReviewedAt=SYSUTCDATETIME(),DecisionCode='Expired'
+                OUTPUT INSERTED.RegistrationId WHERE StudentId=@studentId AND Status='Pending';
+                """, new { studentId }, tx);
+            foreach (int registrationId in expired)
+                await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.StudentAccounts, AuditAction.RegistrationExpired, registrationId));
+        }
+        else
+        {
+            // Restoring enrollment does not remove credential locks or reset passwords.
+            // Increment again so pre-archive sessions cannot become valid on restoration.
+            var restored = await conn.QueryAsync<int>("""
+                UPDATE u SET IsActive=1,DisabledByStudentArchive=0,SessionVersion=SessionVersion+1
+                OUTPUT INSERTED.UserId
+                FROM dbo.Users u JOIN dbo.Roles r ON r.RoleId=u.RoleId
+                WHERE u.StudentId=@studentId AND r.Name=N'Borrower' AND r.IsSystem=1 AND r.IsActive=1
+                    AND u.IsSystemOwner=0 AND u.IsActive=0 AND u.DisabledByStudentArchive=1;
+                """, new { studentId }, tx);
+            foreach (int userId in restored)
+                await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.StudentAccounts, AuditAction.Restored, userId));
+        }
+        await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Students,
+            isActive ? AuditAction.Restored : AuditAction.Archived, studentId));
         await tx.CommitAsync();
-        return affected > 0;
+        return true;
     }
 }

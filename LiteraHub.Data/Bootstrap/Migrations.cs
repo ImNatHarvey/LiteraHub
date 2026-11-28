@@ -21,6 +21,7 @@ internal static class Migrations
         new Migration(13, "Add activity audit foundation", V13()),
         new Migration(14, "Student account registration foundation", V14()),
         new Migration(15, "Isolate student permissions and version student sessions", V15()),
+        new Migration(16, "Track student record-linked account disablement", V16()),
     };
 
     private static string Index(string name, string table, string columns) =>
@@ -576,6 +577,17 @@ internal static class Migrations
         """
         DELETE p FROM dbo.RolePermissions p JOIN dbo.Roles r ON r.RoleId=p.RoleId
         WHERE r.Name=N'Borrower' AND r.IsSystem=1;
+        """
+    };
+    private static string[] V16() => new[]
+    {
+        """
+        ALTER TABLE dbo.Users ADD DisabledByStudentArchive BIT NOT NULL
+            CONSTRAINT DF_Users_DisabledByStudentArchive DEFAULT 0;
+        """,
+        """
+        ALTER TABLE dbo.Users ADD CONSTRAINT CK_Users_DisabledByStudentArchive CHECK (
+            DisabledByStudentArchive=0 OR (StudentId IS NOT NULL AND IsActive=0 AND IsSystemOwner=0));
         """
     };
 }

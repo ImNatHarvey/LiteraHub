@@ -88,7 +88,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
         _scroll.SetContent(_detailBody); _detailBody.Resize += (_, _) => ArrangeDetail();
         _accountCard.AddFields(_reasonLabel, _reason);
         _footer.Controls.AddRange(new Control[] { _provision, _reject, _active, _reset, _unlock, _cancel });
-        _active.Paint += (_, e) => IconButtonContent.DrawAction(e, _active, 1, _detailAccount?.AccountActive == true ? "Archive Account" : "Restore Account", _detailAccount?.AccountActive == false);
+        _active.Paint += (_, e) => IconButtonContent.DrawAction(e, _active, 1, _detailAccount?.AccountActive == true ? "Disable Account" : "Enable Account", _detailAccount?.AccountActive == false);
         _cancel.Click += (_, _) => CloseDetail(); Controls.Add(_details);
         _back.Click += (_, _) => { if (!_busy) BackRequested?.Invoke(this, EventArgs.Empty); };
         _summary.Add("Total Students", IconChar.Users, () => _filter.ClearFilters());
@@ -157,7 +157,8 @@ public sealed class StudentAccountsPage : ThemedUserControl
         Column("UserId", "Account ID", 12, 92); Column("StudentNo", "Student ID", 23, 110);
         Column("FullName", "Full Name", 35, 140); Column("Username", "Username", 30, 110);
         AddFixed("Status", "Status", 90); AddFixed("Actions", "", 55);
-        _grid.Columns["Actions"].ToolTipText = "View Details";
+        if (_grid.Columns["Actions"] is DataGridViewColumn actionsColumn)
+            actionsColumn.ToolTipText = "View Details";
         _grid.CellBorderStyle = DataGridViewCellBorderStyle.None;
     }
     private void Column(string property, string title, float weight, int minimum)
@@ -210,9 +211,8 @@ public sealed class StudentAccountsPage : ThemedUserControl
     {
         if (row.StudentId < 0)
             return History(row).FirstOrDefault()?.Status == "Rejected" ? 5 : 3;
-        if (!row.StudentActive) return 4;
         if (row.UserId.HasValue)
-            return row.IsStudentAccount && row.AccountActive && row.RoleActive ? 1 : 4;
+            return row.IsStudentAccount && row.StudentActive && row.AccountActive && row.RoleActive ? 1 : 4;
         if (row.PendingRegistrationId.HasValue) return 2;
         return History(row).FirstOrDefault()?.Status == "Rejected" ? 5 : 3;
     }
@@ -224,7 +224,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
         if (!row.IsStudentAccount) return "Identity Conflict — Contact Administrator";
         if (!row.StudentActive) return "Student Record Archived";
         if (!row.RoleActive) return "Student Role Unavailable";
-        if (!row.AccountActive) return "Account Archived";
+        if (!row.AccountActive) return "Account Disabled";
         if (row.LoginLocked && row.RecoveryLocked) return "Login and Recovery Locked";
         if (row.LoginLocked) return "Login Locked";
         if (row.RecoveryLocked) return "Recovery Locked";
@@ -289,7 +289,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
         _reason.Visible = _reasonLabel.Visible = canReject;
         _provision.Text = pending ? "Approve" : "Create Account";
         _provision.IconChar = pending ? IconChar.Check : IconChar.UserPlus;
-        _active.AccessibleName = account?.AccountActive == true ? "Archive Account" : "Restore Account";
+        _active.AccessibleName = account?.AccountActive == true ? "Disable Account" : "Enable Account";
         if (_detailOpen)
         {
             _footer.Configure(pending ? _reject : _unlock, _active,
@@ -341,6 +341,9 @@ public sealed class StudentAccountsPage : ThemedUserControl
             string.Equals(account.Username, account.StudentNo, StringComparison.OrdinalIgnoreCase) ? "Set on First Sign In" : account.Username);
         AddDetail(_accountCard, "Status", StatusText(account));
         AddDetail(_accountCard, "Security Status", SecurityStatus(account));
+        if (account.IsStudentAccount && !account.AccountActive)
+            AddDetail(_accountCard, "Access Restoration", account.DisabledByStudentArchive
+                ? "Restores with eligible Student Record" : "Manual Enable Required");
         AddDetail(_accountCard, "Recovery Passkey", account.UserId is null ? "Not Applicable" : account.HasPasskey ? "Configured" : "Not Configured");
         AddDetail(_accountCard, "Password Change", account.UserId is null ? "Not Applicable" : account.MustChangePassword ? "Required" : "Not Required");
         var history = History(account);
@@ -439,8 +442,8 @@ public sealed class StudentAccountsPage : ThemedUserControl
     private async Task ChangeActiveAsync()
     {
         if (!CanManage || SelectedAccount is not { IsStudentAccount: true, UserId: int id } account) return;
-        bool active = !account.AccountActive; string action = active ? "Restore" : "Archive";
-        if (!ThemedMessageDialog.Confirm(FindForm(), action + " Student Account", active ? $"Restore the linked account for {account.FullName}? Only active students may sign in." : $"Archive the linked account for {account.FullName}? Existing sessions will be invalidated. History is retained.", !active, action)) return;
+        bool active = !account.AccountActive; string action = active ? "Enable" : "Disable";
+        if (!ThemedMessageDialog.Confirm(FindForm(), action + " Student Account", active ? $"Enable the linked account for {account.FullName}? Only active students may sign in." : $"Disable software access for {account.FullName}? Existing sessions will end. The student record and borrowing history remain unchanged.", !active, action)) return;
         await MutateAsync(() => _repository.SetActiveAsync(id, active));
     }
     private async Task ResetAsync()
@@ -502,6 +505,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
             if (button == _active) { button.FlatAppearance.MouseOverBackColor = Color.Empty; button.FlatAppearance.MouseDownBackColor = Color.Empty; }
             if (button is IconButton icon) icon.IconColor = primary || danger ? Color.White : c.Accent;
         }
+        _footer.ApplyActionStyles();
         _back.RefreshTheme(); _header.ApplyTheme(); _grid.ApplyTheme(); _grid.CellBorderStyle = DataGridViewCellBorderStyle.None; _filter.ApplyTheme(); _sort.ApplyTheme(); _pageSize.ApplyTheme(); _reason.ApplyTheme();
     }
     protected override void Dispose(bool disposing)

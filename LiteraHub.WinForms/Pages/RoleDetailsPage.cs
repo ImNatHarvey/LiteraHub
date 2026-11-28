@@ -300,6 +300,7 @@ public sealed class RoleDetailsPage : ThemedUserControl
         _delete.FlatAppearance.MouseOverBackColor = ControlPaint.Dark(_delete.BackColor, 0.12f);
         _delete.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(_delete.BackColor, 0.23f);
         _primary.Invalidate(); _archive.Invalidate(); _delete.Invalidate();
+        _footer.ApplyActionStyles();
         _header.ApplyTheme(); RefreshCaption();
     }
     private void PaintActionIcon(PaintEventArgs e, Button button, int kind)
