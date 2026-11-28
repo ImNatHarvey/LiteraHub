@@ -103,12 +103,15 @@ public sealed class LoginForm : Form
     private readonly Label _changeIntro = new() { TextAlign = ContentAlignment.MiddleCenter };
     private readonly Label _changePolicy = new() { Text = "At least 8 characters, with a letter and a number.", TextAlign = ContentAlignment.TopLeft };
     private readonly Label _changeStatus = new() { TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Label _setupUsernameLabel = new() { Text = "Choose username", Visible = false };
+    private readonly ThemedTextField _setupUsername = new() { LeadingIcon = IconChar.UserAlt, MaxLength = 50, TabIndex = 0, Visible = false };
     private readonly string[] _changeNames = { "Current password", "New password", "Confirm new password" };
     private readonly Label[] _changeLabels = new Label[3];
     private readonly ThemedTextField[] _changeFields = new ThemedTextField[3];
     private readonly Button _changeSave = new() { Text = "Save Password", FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
     private readonly Button _changeCancel = new() { Text = "Sign Out", FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
     private AuthResult? _pendingLogin;
+    private bool StudentSetupRequired => _pendingLogin?.Session is { } account && StudentAccountPolicy.IsStudentRole(account.RoleName);
     private bool _changeError;
     private bool _recoveryMode;
     private bool _busy;
@@ -256,18 +259,24 @@ public sealed class LoginForm : Form
         _changeStatus.Font = Theme.Caption;
         _changeStatus.TextChanged += (_, _) => LayoutPanels();
         _changeSave.Font = _changeCancel.Font = Theme.BodyStrong;
-        _changeView.Controls.AddRange(new Control[] { _changeTitle, _changeIntro, _changePolicy, _changeStatus, _changeSave, _changeCancel });
+        _setupUsernameLabel.Font = Theme.Body;
+        _changeView.Controls.AddRange(new Control[] { _changeTitle, _changeIntro, _changePolicy, _changeStatus, _changeSave, _changeCancel, _setupUsernameLabel, _setupUsername });
+        _setupUsername.TextChanged += (_, _) => {
+            _setupUsername.HasValidationError = false;
+            _setupUsernameLabel.Text = "Choose username";
+            _setupUsernameLabel.ForeColor = Theme.Colors.Text;
+        };
         for (int i = 0; i < 3; i++)
         {
             int index = i;
             _changeLabels[i] = new Label { Text = _changeNames[i], Font = Theme.Body };
-            _changeFields[i] = new ThemedTextField { LeadingIcon = IconChar.Lock, ShowPasswordToggle = true, MaxLength = 72, TabIndex = i };
+            _changeFields[i] = new ThemedTextField { LeadingIcon = IconChar.Lock, ShowPasswordToggle = true, MaxLength = 72, TabIndex = i + 1 };
             _changeView.Controls.Add(_changeLabels[i]);
             _changeView.Controls.Add(_changeFields[i]);
             _changeFields[i].TextChanged += (_, _) => ChangeValidation(index, "");
         }
-        _changeSave.TabIndex = 3;
-        _changeCancel.TabIndex = 4;
+        _changeSave.TabIndex = 4;
+        _changeCancel.TabIndex = 5;
         _changeSave.Click += async (_, _) => await SaveRequiredPasswordAsync();
         // This is an in-form navigation action, not a modal Cancel button.
         _changeCancel.DialogResult = DialogResult.None;
@@ -286,6 +295,10 @@ public sealed class LoginForm : Form
 
     private void ClearChangeFields()
     {
+        _setupUsername.Text = "";
+        _setupUsername.HasValidationError = false;
+        _setupUsernameLabel.Text = "Choose username";
+        _setupUsernameLabel.ForeColor = Theme.Colors.Text;
         for (int i = 0; i < 3; i++)
         {
             _changeFields[i].Text = "";
@@ -305,7 +318,14 @@ public sealed class LoginForm : Form
         _eye.IconChar = IconChar.Eye;
         _eye.AccessibleName = "Show password";
         ClearChangeFields();
-        _changeIntro.Text = $"Signed in as {result.Session?.Username}. Choose a new password before continuing.";
+        bool student = StudentSetupRequired;
+        _setupUsername.Visible = _setupUsernameLabel.Visible = student;
+        if (student && !StudentAccountPolicy.IsReservedStudentIdentifier(result.Session?.Username))
+            _setupUsername.Text = result.Session?.Username ?? "";
+        _changeTitle.Text = student ? "Set up your account" : "Set a new password";
+        _changeIntro.Text = student ? "Choose your own username and password. You may still sign in using your Student ID." :
+            $"Signed in as {result.Session?.Username}. Choose a new password before continuing.";
+        _changeSave.Text = student ? "Complete Account Setup" : "Save Password";
         _loginView.Visible = false;
         _recoveryView.Visible = false;
         _changeView.Visible = true;
@@ -313,7 +333,9 @@ public sealed class LoginForm : Form
         AcceptButton = _changeSave;
         CancelButton = null;
         _changeCancel.DialogResult = DialogResult.None;
-        _changeFields[0].FocusInput();
+        LayoutPanels();
+        if (student && string.IsNullOrWhiteSpace(_setupUsername.Text)) _setupUsername.FocusInput();
+        else _changeFields[0].FocusInput();
     }
 
     private void RequestRequiredPasswordSignOut()
@@ -345,6 +367,7 @@ public sealed class LoginForm : Form
         _pendingLogin = null;
         Result = null;
         ClearChangeFields();
+        _setupUsername.Visible = _setupUsernameLabel.Visible = false;
         _changeView.Visible = false;
         _loginView.Visible = true;
         _loginView.BringToFront();
@@ -357,6 +380,16 @@ public sealed class LoginForm : Form
     private async Task SaveRequiredPasswordAsync()
     {
         if (_busy || _pendingLogin?.Session is not { } account) return;
+        bool student = StudentSetupRequired;
+        string chosenUsername = student ? _setupUsername.Text.Trim() : account.Username;
+        if (student && (!StudentAccountPolicy.IsValidUsername(chosenUsername) || StudentAccountPolicy.IsReservedStudentIdentifier(chosenUsername)))
+        {
+            _setupUsername.HasValidationError = true;
+            _setupUsernameLabel.Text = "Choose username • Invalid or reserved";
+            _setupUsernameLabel.ForeColor = Theme.Colors.Danger;
+            _setupUsername.FocusInput();
+            return;
+        }
         bool valid = true;
         for (int i = 0; i < 3; i++)
         {
@@ -372,15 +405,18 @@ public sealed class LoginForm : Form
         }
         _busy = true;
         _changeSave.Enabled = _changeCancel.Enabled = false;
+        _setupUsername.Enabled = false;
         foreach (var field in _changeFields) field.Enabled = false;
         _changeSave.Text = "Saving…";
         try
         {
-            var result = await _auth.ChangePasswordAsync(account.UserId, _changeFields[0].Text, _changeFields[1].Text);
+            var result = student
+                ? await _auth.CompleteStudentSetupAsync(account.UserId, _changeFields[0].Text, chosenUsername, _changeFields[1].Text)
+                : await _auth.ChangePasswordAsync(account.UserId, _changeFields[0].Text, _changeFields[1].Text);
             if (result.Success)
             {
                 // Reauthenticate with the new password to obtain a fresh, unrestricted result.
-                var fresh = await _auth.LoginAsync(account.Username, _changeFields[1].Text);
+                var fresh = await _auth.LoginAsync(chosenUsername, _changeFields[1].Text);
                 if (fresh.Success && fresh.Session is not null && !fresh.MustChangePassword)
                 {
                     Result = fresh;
@@ -393,20 +429,20 @@ public sealed class LoginForm : Form
                 _auth.Logout();
                 _busy = false;
                 CancelRequiredPassword();
-                CatalogActionFeedback.Notify(this, "Password saved. Please sign in again.");
+                CatalogActionFeedback.Notify(this, student ? "Account setup saved. Please sign in again." : "Password saved. Please sign in again.");
                 return;
             }
             _changeError = true;
             _changeStatus.ForeColor = Theme.Colors.Danger;
-            _changeStatus.Text = result.Error ?? "Unable to change password.";
+            _changeStatus.Text = result.Error ?? (student ? "Unable to complete account setup." : "Unable to change password.");
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine(ex);
+            System.Diagnostics.Debug.WriteLine(ex.GetType().Name);
             _auth.Logout();
             _changeError = true;
             _changeStatus.ForeColor = Theme.Colors.Danger;
-            _changeStatus.Text = "Unable to complete password change. Please try again or sign out.";
+            _changeStatus.Text = "Unable to complete setup. Please sign out and try again.";
         }
         finally
         {
@@ -414,7 +450,8 @@ public sealed class LoginForm : Form
             if (!IsDisposed && !Disposing)
             {
                 _changeSave.Enabled = _changeCancel.Enabled = true;
-                _changeSave.Text = "Save Password";
+                _changeSave.Text = StudentSetupRequired ? "Complete Account Setup" : "Save Password";
+                _setupUsername.Enabled = true;
                 foreach (var field in _changeFields) field.Enabled = true;
             }
         }
@@ -758,19 +795,41 @@ public sealed class LoginForm : Form
             _recoveryToggle.SetBounds(fx, statusY + 94, fw, 27);
             _back.SetBounds(fx, statusY + 121, fw, 30);
             int errorHeight = string.IsNullOrWhiteSpace(_changeStatus.Text) ? 0 : 48;
-            int cy = Math.Max(16, (h - (455 + errorHeight)) / 2);
-            _changeTitle.SetBounds(fx, cy, fw, 48);
-            _changeIntro.SetBounds(fx, cy + 52, fw, 44);
-            for (int i = 0; i < 3; i++)
+            if (StudentSetupRequired)
             {
-                _changeLabels[i].SetBounds(fx, cy + 112 + i * 72, fw, 22);
-                _changeFields[i].SetBounds(fx, cy + 136 + i * 72, fw, 40);
+                // Four rows fit the original 630px login window and its minimum size.
+                int sy = Math.Max(12, (h - (474 + errorHeight)) / 2);
+                _changeTitle.SetBounds(fx, sy, fw, 42);
+                _changeIntro.SetBounds(fx, sy + 44, fw, 44);
+                _setupUsernameLabel.SetBounds(fx, sy + 92, fw, 22);
+                _setupUsername.SetBounds(fx, sy + 114, fw, 40);
+                for (int i = 0; i < 3; i++)
+                {
+                    _changeLabels[i].SetBounds(fx, sy + 160 + i * 64, fw, 22);
+                    _changeFields[i].SetBounds(fx, sy + 182 + i * 64, fw, 40);
+                }
+                _changePolicy.SetBounds(fx, sy + 352, fw, 36);
+                _changeStatus.Visible = errorHeight > 0;
+                _changeStatus.SetBounds(fx, sy + 389, fw, errorHeight);
+                _changeSave.SetBounds(fx, sy + 391 + errorHeight, fw, 42);
+                _changeCancel.SetBounds(fx, sy + 440 + errorHeight, fw, 30);
             }
-            _changePolicy.SetBounds(fx, cy + 328, fw, 36);
-            _changeStatus.Visible = errorHeight > 0;
-            _changeStatus.SetBounds(fx, cy + 364, fw, errorHeight);
-            _changeSave.SetBounds(fx, cy + 372 + errorHeight, fw, 45);
-            _changeCancel.SetBounds(fx, cy + 425 + errorHeight, fw, 30);
+            else
+            {
+                int cy = Math.Max(16, (h - (455 + errorHeight)) / 2);
+                _changeTitle.SetBounds(fx, cy, fw, 48);
+                _changeIntro.SetBounds(fx, cy + 52, fw, 44);
+                for (int i = 0; i < 3; i++)
+                {
+                    _changeLabels[i].SetBounds(fx, cy + 112 + i * 72, fw, 22);
+                    _changeFields[i].SetBounds(fx, cy + 136 + i * 72, fw, 40);
+                }
+                _changePolicy.SetBounds(fx, cy + 328, fw, 36);
+                _changeStatus.Visible = errorHeight > 0;
+                _changeStatus.SetBounds(fx, cy + 364, fw, errorHeight);
+                _changeSave.SetBounds(fx, cy + 372 + errorHeight, fw, 45);
+                _changeCancel.SetBounds(fx, cy + 425 + errorHeight, fw, 30);
+            }
             LayoutPasswordInput();
         }
         finally { _layoutBusy = false; }
@@ -926,6 +985,9 @@ public sealed class LoginForm : Form
         _registerSubmit.Font = Theme.BodyStrong; _registerSubmit.BackColor = c.Accent; _registerSubmit.ForeColor = c.OnAccent;
         _registerSubmit.FlatAppearance.BorderSize = 0;
         _changeView.BackColor = c.Surface;
+        _setupUsername.BackColor = c.Surface;
+        _setupUsernameLabel.Font = Theme.Body;
+        _setupUsernameLabel.ForeColor = _setupUsername.HasValidationError ? c.Danger : c.Text;
         _changeTitle.ForeColor = c.Text;
         _changeIntro.ForeColor = c.TextMuted;
         _changePolicy.ForeColor = c.TextMuted;

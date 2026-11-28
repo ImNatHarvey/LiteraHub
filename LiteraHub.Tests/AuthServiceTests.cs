@@ -101,8 +101,11 @@ public sealed class AuthServiceTests
     {
         var (auth, session, repo) = Create(mustChange: true); repo.Account.RoleName = "Borrower"; repo.Account.StudentId = 23; repo.Account.SessionVersion = 2;
         Assert.True((await auth.LoginAsync("librarian", "Previous123")).MustChangePassword); Assert.Null(session.Current);
-        Assert.True((await auth.ChangePasswordAsync(10, "Previous123", "NewPassword123")).Success);
+        Assert.True((await auth.CompleteStudentSetupAsync(10, "Previous123", "student.name", "NewPassword123")).Success);
         Assert.Equal(2L, session.Current?.SessionVersion);
+        Assert.Equal("student.name", session.Current?.Username);
+        Assert.Equal(23, session.Current?.StudentId);
+        Assert.False(repo.Account.MustChangePassword);
     }
     [Fact]
     public async Task ArchivedAndRestoredStudentCannotFinishOldForcedChange()
@@ -110,8 +113,75 @@ public sealed class AuthServiceTests
         var (auth, session, repo) = Create(mustChange: true); repo.Account.RoleName = "Borrower"; repo.Account.StudentId = 23;
         Assert.True((await auth.LoginAsync("librarian", "Previous123")).MustChangePassword);
         repo.Account.SessionVersion++;
-        Assert.False((await auth.ChangePasswordAsync(10, "Previous123", "NewPassword123")).Success);
+        Assert.False((await auth.CompleteStudentSetupAsync(10, "Previous123", "student.name", "NewPassword123")).Success);
         Assert.Null(session.Current); Assert.True(repo.Account.MustChangePassword);
+    }
+
+    [Fact]
+    public async Task StudentCannotBypassSetupByChangingPasswordOnly()
+    {
+        var (auth, session, repo) = Create(mustChange: true);
+        repo.Account.RoleName = "Borrower"; repo.Account.StudentId = 23;
+        await auth.LoginAsync("librarian", "Previous123");
+        Assert.False((await auth.ChangePasswordAsync(10, "Previous123", "NewPassword123")).Success);
+        Assert.True(repo.Account.MustChangePassword);
+        Assert.Null(session.Current);
+    }
+    [Theory]
+    [InlineData("STU-123456789")]
+    [InlineData("a")]
+    [InlineData("has spaces")]
+    public async Task SetupRejectsInvalidOrReservedUsername(string username)
+    {
+        var (auth, session, repo) = Create(mustChange: true);
+        repo.Account.RoleName = "Borrower"; repo.Account.StudentId = 23;
+        await auth.LoginAsync("librarian", "Previous123");
+        Assert.False((await auth.CompleteStudentSetupAsync(10, "Previous123", username, "NewPassword123")).Success);
+        Assert.True(repo.Account.MustChangePassword);
+        Assert.Equal("test:Previous123", repo.Account.PasswordHash);
+        Assert.Null(session.Current);
+    }
+    [Fact]
+    public async Task UsernameConflictDoesNotCompleteSetupOrChangePassword()
+    {
+        var (auth, session, repo) = Create(mustChange: true);
+        repo.Account.RoleName = "Borrower"; repo.Account.StudentId = 23; repo.SetupConflict = true;
+        await auth.LoginAsync("librarian", "Previous123");
+        Assert.False((await auth.CompleteStudentSetupAsync(10, "Previous123", "student.name", "NewPassword123")).Success);
+        Assert.True(repo.Account.MustChangePassword);
+        Assert.Equal("test:Previous123", repo.Account.PasswordHash);
+        Assert.Equal("librarian", repo.Account.Username);
+        Assert.Null(session.Current);
+    }
+    [Fact]
+    public async Task SetupRequiresPendingStudentCredentials()
+    {
+        var (auth, session, repo) = Create(mustChange: true);
+        Assert.False((await auth.CompleteStudentSetupAsync(10, "Previous123", "student.name", "NewPassword123")).Success);
+        await auth.LoginAsync("librarian", "Previous123"); // Staff must retain the old flow.
+        Assert.False((await auth.CompleteStudentSetupAsync(10, "Previous123", "student.name", "NewPassword123")).Success);
+        Assert.True(repo.Account.MustChangePassword);
+        Assert.Null(session.Current);
+    }
+    [Fact]
+    public async Task IncorrectCurrentPasswordDoesNotCompleteSetup()
+    {
+        var (auth, session, repo) = Create(mustChange: true);
+        repo.Account.RoleName = "Borrower"; repo.Account.StudentId = 23;
+        await auth.LoginAsync("librarian", "Previous123");
+        Assert.False((await auth.CompleteStudentSetupAsync(10, "Wrong123", "student.name", "NewPassword123")).Success);
+        Assert.True(repo.Account.MustChangePassword);
+        Assert.Null(session.Current);
+    }
+    [Fact]
+    public async Task StudentMayKeepExistingPersonalUsernameAfterStaffReset()
+    {
+        var (auth, session, repo) = Create(mustChange: true);
+        repo.Account.RoleName = "Borrower"; repo.Account.StudentId = 23; repo.Account.Username = "student.name";
+        await auth.LoginAsync("student.name", "Previous123");
+        Assert.True((await auth.CompleteStudentSetupAsync(10, "Previous123", "student.name", "NewPassword123")).Success);
+        Assert.Equal("student.name", session.Current?.Username);
+        Assert.False(repo.Account.MustChangePassword);
     }
 
     private static (AuthService Auth, TestSession Session, TestRepository Repo) Create(bool mustChange = false)
@@ -160,6 +230,19 @@ public sealed class AuthServiceTests
                 ? (RetryAfterSeconds > 0 ? null : Account, RetryAfterSeconds) : (null, 0));
 
         public int RetryAfterSeconds { get; set; }
+        public bool SetupConflict { get; set; }
+
+        public Task<bool> CompleteStudentSetupAsync(UserSession expected, string expectedHash, string newUsername, string passwordHash)
+        {
+            if (SetupConflict || !Account.MustChangePassword || !Account.IsActive || Account.RoleName != "Borrower" ||
+                Account.UserId != expected.UserId || Account.StudentId != expected.StudentId || Account.SessionVersion != expected.SessionVersion ||
+                Account.Username != expected.Username || Account.PasswordHash != expectedHash)
+                return Task.FromResult(false);
+            Account.Username = newUsername;
+            Account.PasswordHash = passwordHash;
+            Account.MustChangePassword = false;
+            return Task.FromResult(true);
+        }
 
         public Task<bool> UpdatePasswordAsync(int userId, string expectedHash, string passwordHash, bool mustChangePassword, long expectedSessionVersion = 0)
         {

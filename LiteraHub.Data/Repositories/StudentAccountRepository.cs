@@ -141,12 +141,9 @@ public sealed class StudentAccountRepository(IDbConnectionFactory factory, IPass
     }
 
     // Staff must verify identity in person before calling this operation. No claimant password is accepted.
-    public async Task<StudentAccountCredentials> ProvisionAsync(int studentId, string username, bool identityVerified, int? registrationId = null)
+    public async Task<StudentAccountCredentials> ProvisionAsync(int studentId, bool identityVerified, int? registrationId = null)
     {
         if (!identityVerified) throw new InvalidOperationException("Verify identity and enrollment before provisioning.");
-        if (StudentAccountPolicy.IsReservedStudentIdentifier(username)) throw new ArgumentException("Choose a username without the reserved STU- prefix.", nameof(username));
-        if (!StudentAccountPolicy.IsValidUsername(username)) throw new ArgumentException("Invalid username.", nameof(username));
-        username = username.Trim();
         var actor = Actor;
         string password = StudentAccountPolicy.GenerateCredential(), passkey = StudentAccountPolicy.GenerateRecoveryPasskey();
         string passwordHash = await Task.Run(() => hasher.Hash(password));
@@ -157,6 +154,13 @@ public sealed class StudentAccountRepository(IDbConnectionFactory factory, IPass
         await ExpireAsync(db, tx);
         var pending = await db.QuerySingleOrDefaultAsync<int?>("SELECT RegistrationId FROM dbo.StudentRegistrations WITH (UPDLOCK,HOLDLOCK) WHERE StudentId=@studentId AND Status='Pending' AND ExpiresAt>SYSUTCDATETIME()", new { studentId }, tx);
         if (pending != registrationId) throw new InvalidOperationException("Review the current registration before provisioning.");
+        // Users.Username is non-null and unique. Use the verified record's own permanent
+        // StudentNo as its temporary login name; staff cannot choose any arbitrary alias.
+        string? username = await db.QuerySingleOrDefaultAsync<string>(
+            "SELECT StudentNo FROM dbo.Students WITH (UPDLOCK,HOLDLOCK) WHERE StudentId=@studentId AND IsActive=1",
+            new { studentId }, tx);
+        if (!StudentAccountPolicy.IsValidStudentNo(username))
+            throw new InvalidOperationException("Student record unavailable.");
         int? id = await db.QuerySingleOrDefaultAsync<int?>("""
             INSERT dbo.Users(Username,PasswordHash,RoleId,StudentId,MustChangePassword,IsActive,RecoveryPasskeyHash,RecoveryPasskeyCreatedAt)
             OUTPUT INSERTED.UserId
@@ -178,7 +182,7 @@ public sealed class StudentAccountRepository(IDbConnectionFactory factory, IPass
         }
         await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.StudentAccounts, AuditAction.Created, id));
         await tx.CommitAsync();
-        return new(id.Value, username, password, passkey);
+        return new(id.Value, username!, password, passkey);
     }
 
     public async Task<IReadOnlyList<StudentAccountRow>> GetAccountsAsync()

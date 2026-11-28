@@ -53,7 +53,9 @@ public sealed class RecoveryRepository(IDbConnectionFactory factory) : IRecovery
             {
                 string newHash = await Task.Run(() => hash!(password!));
                 await db.ExecuteAsync("""
-                    UPDATE dbo.Users SET PasswordHash=@newHash, MustChangePassword=0, RecoveryPasskeyHash=NULL,
+                    UPDATE dbo.Users SET PasswordHash=@newHash,
+                    MustChangePassword=CASE WHEN StudentId IS NOT NULL THEN MustChangePassword ELSE 0 END,
+                    RecoveryPasskeyHash=NULL,
                     SessionVersion=SessionVersion+CASE WHEN StudentId IS NOT NULL THEN 1 ELSE 0 END,
                     RecoveryPasskeyCreatedAt=NULL, RecoveryFailures=0, RecoveryLockedUntil=NULL,
                     LoginFailures=0, LoginLockedUntil=NULL WHERE UserId=@UserId

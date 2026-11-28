@@ -15,7 +15,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
     private Form? _popup;
     private readonly bool _accountMode;
     public string[] StatusOptions => _accountMode
-        ? new[] { "All", "Active", "Pending Review", "No Account", "Archived", "Rejected", "Expired", "Locked", "Password Change Required", "Attention Required", "Unlinked History" }
+        ? new[] { "All", "Active", "Pending", "No Account", "Archived", "Rejected" }
         : new[] { "All", "Active", "Archived" };
     public int StatusIndex { get; private set; }
     public int GenderIndex { get; private set; }
@@ -261,7 +261,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
 
         Heading(_accountMode ? "ACCOUNT STATUS" : "RECORD STATUS");
         string[] statuses = StatusOptions;
-        string[] statusIcons = _accountMode ? new[] { "all", "active", "clock", "all", "inactive", "rejected", "date", "clock", "clock", "rejected", "category" } : new[] { "all", "active", "inactive" };
+        string[] statusIcons = _accountMode ? new[] { "all", "active", "clock", "all", "inactive", "rejected" } : new[] { "all", "active", "inactive" };
         for (int i = 0; i < statuses.Length; i++)
         {
             int index = i;

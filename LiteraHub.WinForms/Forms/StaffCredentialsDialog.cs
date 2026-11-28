@@ -7,7 +7,7 @@ namespace LiteraHub.WinForms.Forms;
 
 public sealed class StaffCredentialsDialog : Form
 {
-    private StaffCredentialsDialog(string username, string? password, string passkey, string? titleOverride)
+    private StaffCredentialsDialog(string username, string? password, string passkey, string? titleOverride, bool student = false)
     {
         var c = Theme.Colors;
         Text = titleOverride ?? (password is null ? "Recovery Passkey Issued" : "Staff Account Created");
@@ -19,10 +19,10 @@ public sealed class StaffCredentialsDialog : Form
         Font = Theme.Body;
         var title = new Label { Text = Text, Font = Theme.Title, ForeColor = c.Text, Bounds = new Rectangle(24, 16, 430, 32) };
         Controls.Add(title);
-        var hint = new Label { Text = "Securely provide these credentials to the account owner. Secrets will not be displayed again.", ForeColor = c.TextMuted, Bounds = new Rectangle(24, 58, 472, 48) };
+        var hint = new Label { Text = student ? "Give these credentials to the verified student. Sign in with Student ID to set a personal username and password." : "Securely provide these credentials to the account owner. Secrets will not be displayed again.", ForeColor = c.TextMuted, Bounds = new Rectangle(24, 58, 472, 48) };
         Controls.Add(hint);
         int y = 110;
-        AddCredential("Username", username, y); y += 76;
+        AddCredential(student ? "Student ID" : "Username", username, y); y += 76;
         if (password is not null) { AddCredential("Temporary password", password, y); y += 76; }
         AddCredential("Recovery passkey", passkey, y);
         var ok = new Button { Text = "OK", Font = Theme.BodyStrong, FlatStyle = FlatStyle.Flat, BackColor = c.Accent, ForeColor = c.OnAccent, DialogResult = DialogResult.OK, Bounds = new Rectangle(376, ClientSize.Height - 62, 120, 40), Cursor = Cursors.Hand };
@@ -49,6 +49,11 @@ public sealed class StaffCredentialsDialog : Form
     public static void ShowCredentials(IWin32Window? owner, string username, string? password, string passkey, string? titleOverride = null)
     {
         using var dialog = new StaffCredentialsDialog(username, password, passkey, titleOverride);
+        dialog.ShowDialog(owner);
+    }
+    public static void ShowStudentCredentials(IWin32Window? owner, string studentNo, string password, string passkey, string title)
+    {
+        using var dialog = new StaffCredentialsDialog(studentNo, password, passkey, title, student: true);
         dialog.ShowDialog(owner);
     }
 }

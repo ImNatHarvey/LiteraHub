@@ -136,4 +136,50 @@ public sealed class UserRepository : IUserRepository
         await tx.CommitAsync();
         return affected == 1;
     }
+
+    public async Task<bool> CompleteStudentSetupAsync(UserSession expected, string expectedHash, string newUsername, string passwordHash)
+    {
+        if (!StudentAccountPolicy.IsStudentRole(expected.RoleName) || expected.StudentId is not > 0 ||
+            !StudentAccountPolicy.IsValidUsername(newUsername) || StudentAccountPolicy.IsReservedStudentIdentifier(newUsername))
+            return false;
+        newUsername = newUsername.Trim();
+        await using var conn = _factory.CreateConnection();
+        await conn.OpenAsync();
+        await using var tx = await conn.BeginTransactionAsync(IsolationLevel.Serializable);
+        // A single conditional UPDATE protects against stale sessions, concurrent resets,
+        // archival, role changes and alias/username collisions. The unique indexes remain
+        // authoritative. Never clear the mandatory flag until BOTH credentials are saved.
+        int affected = await conn.ExecuteAsync($$"""
+            UPDATE u SET Username=@newUsername, PasswordHash=@passwordHash, MustChangePassword=0,
+                LoginFailures=0, LoginLockedUntil=NULL
+            FROM dbo.Users u JOIN dbo.Roles r ON r.RoleId=u.RoleId
+            WHERE u.UserId=@UserId AND u.StudentId=@StudentId AND r.Name=N'Borrower'
+              AND {{AccountEligibility.Sql}} AND u.MustChangePassword=1
+              AND u.SessionVersion=@SessionVersion
+              AND u.Username COLLATE Latin1_General_100_BIN2=@oldUsername
+              AND u.PasswordHash COLLATE Latin1_General_100_BIN2=@expectedHash
+              AND (u.LoginLockedUntil IS NULL OR u.LoginLockedUntil<=SYSUTCDATETIME())
+              AND NOT EXISTS (SELECT 1 FROM dbo.Users other WITH (UPDLOCK,HOLDLOCK)
+                  WHERE other.Username=@newUsername AND other.UserId<>@UserId)
+              AND NOT EXISTS (SELECT 1 FROM dbo.Students s WITH (HOLDLOCK) WHERE s.StudentNo=@newUsername);
+            """, new
+        {
+            expected.UserId,
+            expected.StudentId,
+            expected.SessionVersion,
+            oldUsername = expected.Username,
+            expectedHash,
+            newUsername,
+            passwordHash
+        }, tx);
+        if (affected == 1)
+        {
+            var actor = expected with { Username = newUsername };
+            if (!string.Equals(expected.Username, newUsername, StringComparison.Ordinal))
+                await AuditWriter.WriteAsync(conn, tx, actor, new(AuditModule.Profile, AuditAction.Updated, expected.UserId));
+            await AuditWriter.WriteAsync(conn, tx, actor, new(AuditModule.Authentication, AuditAction.PasswordChanged, expected.UserId));
+        }
+        await tx.CommitAsync();
+        return affected == 1;
+    }
 }

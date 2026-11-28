@@ -14,9 +14,9 @@ public sealed class StudentAccountsPage : ThemedUserControl
     private readonly StudentAccountRepository _repository;
     private readonly IPermissionService _permissions;
     private readonly DetailsPageHeader _header = new() { AlignBackToRightEdge = true };
-    private readonly Panel _titleHost = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly Panel _titleHost = new() { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 1, 0, 1) };
     private readonly Label _title = new() { Text = "Student Accounts", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly DetailsPageHeader.DetailsBackButton _back = new() { Dock = DockStyle.Right, Width = 160, Text = "Back" };
+    private readonly DetailsPageHeader.DetailsBackButton _back = new() { Dock = DockStyle.Right, Width = 92, Text = "Back" };
     private readonly CatalogSortButton _sort = new();
     private readonly ThemedStudentsFilterSort _filter = new(true);
     private readonly CatalogFilterChips _chips = new();
@@ -24,7 +24,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
     private readonly DetailsActionFooter _footer = new() { UseStudentSizing = true };
     private readonly Button _cancel = Make("Cancel", 115), _active = Make("", 210);
     private readonly CenteredIconButton _provision = ActionButton("Create Account", IconChar.UserPlus), _reject = ActionButton("Reject", IconChar.Times), _reset = ActionButton("Reset Credentials", IconChar.Key), _unlock = ActionButton("Unlock Account", IconChar.Unlock);
-    private readonly ScrollHost _scroll = new();
+    private readonly ScrollHost _scroll = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly Panel _detailBody = new() { Margin = Padding.Empty, Padding = Padding.Empty };
     private readonly ThemedSectionCard _identityCard = new(new Label { Text = "Student Information" }, IconChar.UserGraduate);
     private readonly ThemedSectionCard _accountCard = new(new Label { Text = "Account Information" }, IconChar.User);
@@ -47,7 +47,8 @@ public sealed class StudentAccountsPage : ThemedUserControl
     private readonly Label _status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false };
     private readonly Label _count = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
     private readonly Label _pageNumber = new() { Width = 64, Height = 32, TextAlign = ContentAlignment.MiddleCenter };
-    private readonly CenteredIconButton _refresh = ActionButton("Refresh", IconChar.SyncAlt);
+    private readonly CenteredIconButton _refresh = ActionButton("", IconChar.SyncAlt);
+    private readonly ToolTip _refreshTip = new();
     private readonly Button _prev = Make("‹", 36), _next = Make("›", 36);
     private IReadOnlyList<StudentAccountRow> _allAccounts = Array.Empty<StudentAccountRow>();
     private Dictionary<int, StudentRegistrationRow[]> _history = new();
@@ -76,6 +77,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
         _prev.Size = _next.Size = new Size(36, 32);
         _layout.Controls.Add(_pagination, 0, 5); Controls.Add(_layout);
         _refresh.Dock = DockStyle.Fill; _refresh.Margin = new Padding(0, 4, 0, 4);
+        _refreshTip.SetToolTip(_refresh, "Refresh");
         _sort.Configure(new[] { "Name A–Z", "Name Z–A", "Account ID ↑", "Account ID ↓", "Student ID A–Z", "Student ID Z–A", "Status A–Z" },
             () => _sortIndex, i => { _sortIndex = i; _page = 1; Render(); });
         InstallToolbar();
@@ -91,7 +93,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
         _back.Click += (_, _) => { if (!_busy) BackRequested?.Invoke(this, EventArgs.Empty); };
         _summary.Add("Total Students", IconChar.Users, () => _filter.ClearFilters());
         _summary.Add("Active", IconChar.CheckCircle, () => ToggleStatus(1));
-        _summary.Add("Pending Review", IconChar.Clock, () => ToggleStatus(2));
+        _summary.Add("Pending", IconChar.Clock, () => ToggleStatus(2));
         _summary.Add("No Account", IconChar.UserPlus, () => ToggleStatus(3));
         _header.BackRequested += (_, _) => CloseDetail();
         _refresh.Click += async (_, _) => await ReloadAsync();
@@ -107,7 +109,14 @@ public sealed class StudentAccountsPage : ThemedUserControl
             if (e.RowIndex < 0 || e.ColumnIndex < 0 || e.RowIndex >= _grid.Rows.Count || _grid.Rows[e.RowIndex].DataBoundItem is not StudentAccountRow row) return;
             e.ToolTipText = _grid.Columns[e.ColumnIndex].Name switch { "Actions" => "View Details", "Status" => StatusText(row), _ => string.Empty };
         };
-        _grid.CellFormatting += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "Status" && _grid.Rows[e.RowIndex].DataBoundItem is StudentAccountRow row) { e.Value = StatusText(row); e.FormattingApplied = true; } };
+        _grid.CellFormatting += (_, e) => {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0 || _grid.Rows[e.RowIndex].DataBoundItem is not StudentAccountRow row) return;
+            string column = _grid.Columns[e.ColumnIndex].Name;
+            if (column == "Status") { e.Value = StatusText(row); e.FormattingApplied = true; }
+            else if (column == "Username" && row.UserId.HasValue && row.MustChangePassword &&
+                string.Equals(row.Username, row.StudentNo, StringComparison.OrdinalIgnoreCase))
+            { e.Value = "Not Set"; e.FormattingApplied = true; }
+        };
         _grid.CellPainting += PaintCell;
         _grid.DataBindingComplete += (_, _) => {
             foreach (DataGridViewRow row in _grid.Rows) if (row.DataBoundItem is StudentAccountRow account)
@@ -136,8 +145,8 @@ public sealed class StudentAccountsPage : ThemedUserControl
         if (_compactToolbar == compact) return;
         _compactToolbar = compact;
         CatalogToolbarChrome.Install(_layout, _toolbar, _status, _search, _filter, _refresh, _sort, _chips, compact, true);
-        _toolbar.ColumnStyles[3].Width = compact ? 44 : 160;
-        _refresh.Text = compact ? "" : "Refresh";
+        _toolbar.ColumnStyles[3].Width = compact ? 38 : 48;
+        _refresh.Text = "";
         _refresh.AccessibleName = "Refresh student accounts";
         _title.Font = compact ? Theme.BodyStrong : Theme.Title;
         _count.Font = compact ? Theme.Caption : Theme.Body;
@@ -195,33 +204,32 @@ public sealed class StudentAccountsPage : ThemedUserControl
         finally { _busy = false; if (!IsDisposed) { if (_loaded) Render(); else RefreshActions(); } }
     }
     private StudentRegistrationRow[] History(StudentAccountRow row) => _history.TryGetValue(row.StudentId, out var history) ? history : Array.Empty<StudentRegistrationRow>();
+    // Five user-facing states. Security flags and historical outcomes are details,
+    // not extra filters. An inconsistent or disabled identity is never shown as active.
     private int StatusIndex(StudentAccountRow row)
     {
-        // Account state takes precedence over historical registration decisions.
-        if (row.StudentId < 0) return 10;
-        if (row.UserId.HasValue && !row.IsStudentAccount) return 9;
-        if (!row.StudentActive || row.UserId.HasValue && !row.AccountActive) return 4;
+        if (row.StudentId < 0)
+            return History(row).FirstOrDefault()?.Status == "Rejected" ? 5 : 3;
+        if (!row.StudentActive) return 4;
         if (row.UserId.HasValue)
-        {
-            if (!row.RoleActive) return 9;
-            if (row.LoginLocked || row.RecoveryLocked) return 7;
-            if (row.MustChangePassword) return 8;
-            return 1;
-        }
+            return row.IsStudentAccount && row.AccountActive && row.RoleActive ? 1 : 4;
         if (row.PendingRegistrationId.HasValue) return 2;
-        return History(row).FirstOrDefault()?.Status switch { "Rejected" => 5, "Expired" => 6, "Approved" => 9, _ => 3 };
+        return History(row).FirstOrDefault()?.Status == "Rejected" ? 5 : 3;
     }
-    private string StatusText(StudentAccountRow row) => StatusIndex(row) switch
+    private string StatusText(StudentAccountRow row) => _filter.StatusOptions[StatusIndex(row)];
+    private static string SecurityStatus(StudentAccountRow row)
     {
-        4 when !row.StudentActive => "Student Archived",
-        7 when row.LoginLocked && row.RecoveryLocked => "Login and Recovery Locked",
-        7 when row.LoginLocked => "Login Locked",
-        7 => "Recovery Locked",
-        9 when row.UserId.HasValue && !row.IsStudentAccount => "Identity Conflict",
-        9 when row.UserId.HasValue && !row.RoleActive => "Role Unavailable",
-        9 => "Account Requires Review",
-        var index => _filter.StatusOptions[index]
-    };
+        if (row.StudentId < 0) return "Historical record only";
+        if (!row.UserId.HasValue) return "Not Applicable";
+        if (!row.IsStudentAccount) return "Identity Conflict — Contact Administrator";
+        if (!row.StudentActive) return "Student Record Archived";
+        if (!row.RoleActive) return "Student Role Unavailable";
+        if (!row.AccountActive) return "Account Archived";
+        if (row.LoginLocked && row.RecoveryLocked) return "Login and Recovery Locked";
+        if (row.LoginLocked) return "Login Locked";
+        if (row.RecoveryLocked) return "Recovery Locked";
+        return "No Lockout";
+    }
     private static bool Contains(string? value, string query) => value?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
     private void Render()
     {
@@ -254,7 +262,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
     }
     private StudentAccountRow? SelectedAccount => _detailOpen ? _detailAccount : null;
     private StudentAccountRow? ProvisionTarget => SelectedAccount;
-    private int? SelectedPending => SelectedAccount is { StudentId: > 0, UserId: null } account ? account.PendingRegistrationId : null;
+    private int? SelectedPending => SelectedAccount is { StudentId: > 0, StudentActive: true, UserId: null } account ? account.PendingRegistrationId : null;
     private bool CanManage => !_busy && _loaded && _permissions.Can(RolePermission.StudentsManageAccounts);
     private void RefreshActions()
     {
@@ -262,19 +270,33 @@ public sealed class StudentAccountsPage : ThemedUserControl
         _header.BackEnabled = !_busy; _back.Enabled = !_busy; _cancel.Enabled = !_busy; _refresh.Enabled = !_busy;
         _search.Enabled = _grid.Enabled = _sort.Enabled = _filter.Enabled = _pageSize.Enabled = enabled;
         if (!enabled) _prev.Enabled = _next.Enabled = false;
-        var account = SelectedAccount; bool pending = SelectedPending.HasValue;
-        _provision.Visible = enabled && account is { StudentId: > 0, StudentActive: true, UserId: null };
+        var account = SelectedAccount;
+        bool pending = SelectedPending.HasValue;
+        bool canProvision = enabled && account is { StudentId: > 0, StudentActive: true, UserId: null };
+        bool canReject = enabled && pending;
+        bool canToggle = enabled && account is { IsStudentAccount: true } &&
+            (account.AccountActive || account.StudentActive && account.RoleActive);
+        bool canReset = enabled && account is { IsStudentAccount: true, AccountActive: true, StudentActive: true, RoleActive: true };
+        bool canUnlock = canReset && (account!.LoginLocked || account.RecoveryLocked);
+
+        // Recompute ALL actions on every detail transition. Do not use Control.Visible
+        // to select the footer action: its getter depends on ancestor visibility.
+        _provision.Visible = canProvision;
+        _reject.Visible = canReject;
+        _active.Visible = canToggle;
+        _reset.Visible = canReset;
+        _unlock.Visible = canUnlock;
+        _reason.Visible = _reasonLabel.Visible = canReject;
         _provision.Text = pending ? "Approve" : "Create Account";
         _provision.IconChar = pending ? IconChar.Check : IconChar.UserPlus;
-        _reject.Visible = enabled && pending; _reason.Visible = _reasonLabel.Visible = _reject.Visible;
-        _active.Visible = enabled && account is { IsStudentAccount: true } && (account.AccountActive || account.StudentActive && account.RoleActive);
         _active.AccessibleName = account?.AccountActive == true ? "Archive Account" : "Restore Account";
-        _reset.Visible = enabled && account is { IsStudentAccount: true, AccountActive: true, StudentActive: true, RoleActive: true };
-        _unlock.Visible = _reset.Visible && (account?.LoginLocked == true || account?.RecoveryLocked == true);
         if (_detailOpen)
         {
-            _footer.Configure(pending ? _reject : _unlock, _active, _provision.Visible ? _provision : _reset, _cancel, () => false);
-            _active.Invalidate(); _footer.ArrangeActions(); ArrangeDetail();
+            _footer.Configure(pending ? _reject : _unlock, _active,
+                canProvision ? _provision : _reset, _cancel, () => false);
+            _active.Invalidate();
+            _footer.ArrangeActions();
+            ArrangeDetail();
         }
     }
     private void PaintCell(object? sender, DataGridViewCellPaintingEventArgs e)
@@ -295,15 +317,11 @@ public sealed class StudentAccountsPage : ThemedUserControl
         {
             int state = StatusIndex(row);
             var warning = Theme.Mode == ThemeMode.Dark ? Color.FromArgb(251, 191, 100) : Color.FromArgb(154, 77, 0);
-            using var pen = new Pen(state == 1 ? c.PillGoodText : state is 2 or 7 or 8 ? warning : state is 4 or 5 or 9 ? c.Danger : c.TextMuted, 2f);
+            using var pen = new Pen(state == 1 ? c.PillGoodText : state == 2 ? warning : state is 4 or 5 ? c.Danger : c.TextMuted, 2f);
             g.DrawEllipse(pen, x - 9, y - 9, 18, 18);
             if (state == 1) g.DrawLines(pen, new[] { new Point(x - 5, y), new Point(x - 1, y + 4), new Point(x + 6, y - 4) });
-            else if (state is 2 or 6) g.DrawLines(pen, new[] { new Point(x, y - 5), new Point(x, y), new Point(x + 4, y + 2) });
-            else if (state == 7) { g.DrawArc(pen, x - 3, y - 6, 6, 8, 180, 180); g.DrawRectangle(pen, x - 4, y - 2, 8, 6); }
-            else if (state == 8) { g.DrawEllipse(pen, x - 5, y - 5, 6, 6); g.DrawLine(pen, x, y, x + 5, y + 5); g.DrawLine(pen, x + 2, y + 2, x + 5, y - 1); }
-            else if (state == 10) { g.DrawRectangle(pen, x - 4, y - 5, 8, 10); g.DrawLine(pen, x - 2, y - 1, x + 2, y - 1); }
+            else if (state == 2) g.DrawLines(pen, new[] { new Point(x, y - 5), new Point(x, y), new Point(x + 4, y + 2) });
             else if (state == 5) { g.DrawLine(pen, x - 4, y - 4, x + 4, y + 4); g.DrawLine(pen, x + 4, y - 4, x - 4, y + 4); }
-            else if (state == 9) { g.DrawLine(pen, x, y - 5, x, y + 1); g.DrawLine(pen, x, y + 4, x, y + 5); }
             else { g.DrawLine(pen, x - 4, y, x + 4, y); if (state == 3) g.DrawLine(pen, x, y - 4, x, y + 4); }
         }
         else e.Paint(b, DataGridViewPaintParts.ContentForeground);
@@ -319,7 +337,10 @@ public sealed class StudentAccountsPage : ThemedUserControl
         _header.SubtitleText = account.StudentId < 0 ? "Historical request without a current student record. Read-only." : "Review the linked student, account status and registration history.";
         AddDetail(_identityCard, "Account ID", account.UserId?.ToString()); AddDetail(_identityCard, "Student ID", account.StudentNo);
         AddDetail(_identityCard, "Full Name", account.StudentId < 0 ? "Not Available" : account.FullName); AddDetail(_identityCard, "Student Record", account.StudentId < 0 ? "Not Available" : account.StudentActive ? "Active" : "Archived");
-        AddDetail(_accountCard, "Username", account.Username); AddDetail(_accountCard, "Status", StatusText(account));
+        AddDetail(_accountCard, "Username", account.UserId.HasValue && account.MustChangePassword &&
+            string.Equals(account.Username, account.StudentNo, StringComparison.OrdinalIgnoreCase) ? "Set on First Sign In" : account.Username);
+        AddDetail(_accountCard, "Status", StatusText(account));
+        AddDetail(_accountCard, "Security Status", SecurityStatus(account));
         AddDetail(_accountCard, "Recovery Passkey", account.UserId is null ? "Not Applicable" : account.HasPasskey ? "Configured" : "Not Configured");
         AddDetail(_accountCard, "Password Change", account.UserId is null ? "Not Applicable" : account.MustChangePassword ? "Required" : "Not Required");
         var history = History(account);
@@ -334,7 +355,18 @@ public sealed class StudentAccountsPage : ThemedUserControl
             AddDetail(_historyCard, "Linked Account ID", request.AccountUserId?.ToString());
         }
         _reason.SelectedIndex = 0; _layout.Visible = false; _details.Visible = true; _details.BringToFront();
+        // Layout the real viewport after revealing the detail page, then reset its scroll position.
+        _details.PerformLayout();
+        _scroll.PerformLayout();
+        _scroll.RefreshMetrics();
         RefreshActions(); ApplyTheme(); ArrangeDetail();
+        _scroll.RefreshMetrics();
+        _scroll.ScrollByPixels(-_detailBody.Height);
+        if (IsHandleCreated)
+            BeginInvoke((MethodInvoker)(() => {
+                if (IsDisposed || Disposing || !_detailOpen) return;
+                _scroll.RefreshMetrics(); ArrangeDetail(); _footer.ArrangeActions();
+            }));
     }
     private void AddDetail(ThemedSectionCard card, string caption, string? text)
     {
@@ -382,7 +414,9 @@ public sealed class StudentAccountsPage : ThemedUserControl
     private void CloseDetail()
     {
         if (_busy || !_detailOpen) return;
-        _detailOpen = false; _detailAccount = null; _details.Visible = false; _layout.Visible = true; _layout.BringToFront(); Render();
+        _detailOpen = false; _detailAccount = null;
+        RefreshActions();
+        _details.Visible = false; _layout.Visible = true; _layout.BringToFront(); Render();
     }
     private async Task ProvisionAsync()
     {
@@ -391,8 +425,8 @@ public sealed class StudentAccountsPage : ThemedUserControl
         using var dialog = new StudentProvisionDialog(target.StudentNo, target.FullName, registrationId.HasValue);
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
         await MutateAsync(async () => {
-            var credentials = await _repository.ProvisionAsync(target.StudentId, dialog.Username, true, registrationId);
-            StaffCredentialsDialog.ShowCredentials(FindForm(), credentials.Username, credentials.TemporaryPassword, credentials.RecoveryPasskey, "Student Account Created");
+            var credentials = await _repository.ProvisionAsync(target.StudentId, true, registrationId);
+            StaffCredentialsDialog.ShowStudentCredentials(FindForm(), target.StudentNo, credentials.TemporaryPassword, credentials.RecoveryPasskey, "Student Account Created");
         });
     }
     private async Task RejectAsync(bool notEligible)
@@ -415,7 +449,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
         if (!ThemedMessageDialog.Confirm(FindForm(), "Reset Student Credentials", $"Confirm you have personally verified the identity and enrollment of {account.FullName}. Resetting issues a new temporary password and passkey, invalidates the old credentials and ends existing sessions.", true, "Verified — Reset")) return;
         await MutateAsync(async () => {
             var credentials = await _repository.ResetCredentialsAsync(id, true);
-            StaffCredentialsDialog.ShowCredentials(FindForm(), credentials.Username, credentials.TemporaryPassword, credentials.RecoveryPasskey, "Student Credentials Reset");
+            StaffCredentialsDialog.ShowStudentCredentials(FindForm(), account.StudentNo, credentials.TemporaryPassword, credentials.RecoveryPasskey, "Student Credentials Reset");
         });
     }
     private async Task UnlockAsync()
@@ -469,5 +503,10 @@ public sealed class StudentAccountsPage : ThemedUserControl
             if (button is IconButton icon) icon.IconColor = primary || danger ? Color.White : c.Accent;
         }
         _back.RefreshTheme(); _header.ApplyTheme(); _grid.ApplyTheme(); _grid.CellBorderStyle = DataGridViewCellBorderStyle.None; _filter.ApplyTheme(); _sort.ApplyTheme(); _pageSize.ApplyTheme(); _reason.ApplyTheme();
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _refreshTip.Dispose();
+        base.Dispose(disposing);
     }
 }

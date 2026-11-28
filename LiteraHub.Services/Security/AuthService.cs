@@ -60,6 +60,8 @@ public sealed class AuthService : IAuthService
         var expected = _session.Current ?? _pendingPasswordChange;
         if (expected is null || expected.UserId != userId)
             return ServiceResult.Fail("Sign in before changing your password.");
+        if (_session.Current is null && StudentAccountPolicy.IsStudentRole(expected.RoleName))
+            return ServiceResult.Fail("Complete your student account setup first.");
         var user = await _users.GetByIdAsync(userId);
         if (user is null || !StudentAccountPolicy.MatchesSession(user, expected))
             return ServiceResult.Fail("Account not found.");
@@ -87,6 +89,42 @@ public sealed class AuthService : IAuthService
         _pendingPasswordChange = null;
         if (_session.Current is null) _session.SignIn(ToSession(refreshed));
 
+        return ServiceResult.Ok();
+    }
+
+    public async Task<ServiceResult> CompleteStudentSetupAsync(int userId, string currentPassword, string newUsername, string newPassword)
+    {
+        var expected = _pendingPasswordChange;
+        if (_session.Current is not null || expected is null || expected.UserId != userId ||
+            !StudentAccountPolicy.IsStudentRole(expected.RoleName) || expected.StudentId is not > 0)
+            return ServiceResult.Fail("Sign in with your student credentials before completing setup.");
+        newUsername = (newUsername ?? "").Trim();
+        if (!StudentAccountPolicy.IsValidUsername(newUsername) || StudentAccountPolicy.IsReservedStudentIdentifier(newUsername))
+            return ServiceResult.Fail("Choose a username with 3–50 letters, numbers, periods, underscores or hyphens. The STU- prefix is reserved.");
+        var user = await _users.GetByIdAsync(userId);
+        if (user is null || !user.MustChangePassword || !StudentAccountPolicy.MatchesSession(user, expected) ||
+            !string.Equals(user.Username, expected.Username, StringComparison.Ordinal))
+            return ServiceResult.Fail("Account changed. Sign in again.");
+        if (!await Task.Run(() => _hasher.Verify(currentPassword ?? "", user.PasswordHash)))
+            return ServiceResult.Fail("The current password is incorrect.");
+        var problem = PasswordPolicy.Validate(newPassword, currentPassword ?? "", newUsername);
+        if (problem is not null) return ServiceResult.Fail(problem);
+        if (string.Equals(newPassword, user.Username, StringComparison.OrdinalIgnoreCase))
+            return ServiceResult.Fail("The password cannot be your current sign-in identifier.");
+        var newHash = await Task.Run(() => _hasher.Hash(newPassword));
+        if (_pendingPasswordChange != expected || _session.Current is not null ||
+            !await _users.CompleteStudentSetupAsync(expected, user.PasswordHash, newUsername, newHash))
+            return ServiceResult.Fail("Username unavailable, account changed or temporarily locked. Choose another username or sign in again.");
+        var refreshed = await _users.GetByIdAsync(userId);
+        if (refreshed is null || refreshed.MustChangePassword || !StudentAccountPolicy.MatchesSession(refreshed, expected) ||
+            !string.Equals(refreshed.Username, newUsername, StringComparison.Ordinal) ||
+            _pendingPasswordChange != expected || _session.Current is not null)
+        {
+            Logout();
+            return ServiceResult.Fail("Account changed. Sign in again with your new credentials.");
+        }
+        _pendingPasswordChange = null;
+        _session.SignIn(ToSession(refreshed));
         return ServiceResult.Ok();
     }
 

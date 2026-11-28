@@ -46,6 +46,7 @@ public sealed class StudentProfileTests
         public Task<UserAccount?> GetByUsernameAsync(string username) => throw new NotSupportedException();
         public Task<(UserAccount? User, int RetryAfterSeconds)> AuthenticateAsync(string username, string password, Func<string, string, bool> verify, string dummyHash) => throw new NotSupportedException();
         public Task<bool> UpdatePasswordAsync(int userId, string expectedHash, string passwordHash, bool mustChangePassword, long expectedSessionVersion = 0) => throw new NotSupportedException();
+        public Task<bool> CompleteStudentSetupAsync(UserSession expected, string expectedHash, string newUsername, string passwordHash) => throw new NotSupportedException();
     }
     private sealed class ProfileStore : IProfileRepository
     {

@@ -13,4 +13,8 @@ public interface IUserRepository
         Func<string, string, bool> verify, string dummyHash);
 
     Task<bool> UpdatePasswordAsync(int userId, string expectedHash, string passwordHash, bool mustChangePassword, long expectedSessionVersion = 0);
+
+    // Atomically changes a pending student's username and password. Both must succeed,
+    // including the audit records, or the old credentials/setup state remain intact.
+    Task<bool> CompleteStudentSetupAsync(UserSession expected, string expectedHash, string newUsername, string passwordHash);
 }

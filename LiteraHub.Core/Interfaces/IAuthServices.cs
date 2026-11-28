@@ -39,5 +39,8 @@ public interface IAuthService
     // When this completes a forced change, it also signs the user in.
     Task<ServiceResult> ChangePasswordAsync(int userId, string currentPassword, string newPassword);
 
+    // Completes a verified student's mandatory setup without granting an early session.
+    Task<ServiceResult> CompleteStudentSetupAsync(int userId, string currentPassword, string newUsername, string newPassword);
+
     void Logout();
 }
