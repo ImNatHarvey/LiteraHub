@@ -1,4 +1,5 @@
-﻿using FontAwesome.Sharp;
+﻿using System.Drawing.Drawing2D;
+using FontAwesome.Sharp;
 using LiteraHub.Core.Interfaces;
 using LiteraHub.Core.Security;
 using LiteraHub.Data.Repositories;
@@ -12,45 +13,46 @@ public sealed class StudentAccountsPage : ThemedUserControl
 {
     private readonly StudentAccountRepository _repository;
     private readonly IPermissionService _permissions;
-    private readonly DetailsPageHeader _header = new() { Dock = DockStyle.Fill, HeadingText = "Student Accounts", SubtitleText = "", AlignBackToRightEdge = true };
+    private readonly DetailsPageHeader _header = new() { AlignBackToRightEdge = true };
     private readonly Panel _titleHost = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly Label _title = new() { Text = "Student Accounts", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly CenteredIconButton _back = new() { Text = "Back", Dock = DockStyle.Right, Width = 100, IconChar = IconChar.ChevronLeft, IconSize = 16, TextImageRelation = TextImageRelation.ImageBeforeText, FlatStyle = FlatStyle.Flat };
+    private readonly DetailsPageHeader.DetailsBackButton _back = new() { Dock = DockStyle.Right, Width = 160, Text = "Back" };
     private readonly CatalogSortButton _sort = new();
+    private readonly ThemedStudentsFilterSort _filter = new(true);
+    private readonly CatalogFilterChips _chips = new();
     private readonly TableLayoutPanel _details = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(Space.L), Visible = false };
     private readonly DetailsActionFooter _footer = new() { UseStudentSizing = true };
-    private readonly CenteredIconButton _cancel = new() { Text = "Cancel", IconChar = IconChar.Times, IconSize = 16, TextImageRelation = TextImageRelation.ImageBeforeText, FlatStyle = FlatStyle.Flat };
-    private readonly ThemedSectionCard _detailCard = new(new Label { Text = "Account Information" }, IconChar.User);
-    private readonly FlowLayoutPanel _detailBody = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Margin = Padding.Empty };
-    private readonly List<Label> _detailValues = new();
+    private readonly Button _cancel = Make("Cancel", 115), _active = Make("", 210);
+    private readonly CenteredIconButton _provision = ActionButton("Create Account", IconChar.UserPlus), _reject = ActionButton("Reject", IconChar.Times), _reset = ActionButton("Reset Credentials", IconChar.Key), _unlock = ActionButton("Unlock Account", IconChar.Unlock);
+    private readonly ScrollHost _scroll = new();
+    private readonly Panel _detailBody = new() { Margin = Padding.Empty, Padding = Padding.Empty };
+    private readonly ThemedSectionCard _identityCard = new(new Label { Text = "Student Information" }, IconChar.UserGraduate);
+    private readonly ThemedSectionCard _accountCard = new(new Label { Text = "Account Information" }, IconChar.User);
+    private readonly ThemedSectionCard _historyCard = new(new Label { Text = "Registration History" }, IconChar.Clock);
+    private readonly List<(ThemedSectionCard Card, Label Caption, Label Value)> _fields = new();
     private readonly ThemedFilterDropdown _reason = new(new[] { "Identity Not Verified", "Not Eligible" });
-    private readonly Label _reasonLabel = new() { Text = "Rejection Reason", AutoSize = false };
+    private readonly Label _reasonLabel = new() { Text = "Rejection Reason" };
     private StudentAccountRow? _detailAccount;
-    private StudentRegistrationRow? _detailRegistration;
-    private bool _detailOpen;
+    private bool _detailOpen, _arranging;
     private int _sortIndex;
     private readonly ModuleSummaryCardStrip _summary = new();
     private readonly ThemedDataGridView _grid = new() { Dock = DockStyle.Fill, ReadOnlyDisplayMode = false, Margin = Padding.Empty };
-    private readonly ThemedSearchBox _search = new() { Dock = DockStyle.Fill, Placeholder = "Search student ID, name, username or status…", Margin = new Padding(0, 4, 8, 4) };
-    private readonly ThemedFilterDropdown _accountFilter = new(new[] { "All", "Pending review", "Linked", "No account", "Archived" }) { Dock = DockStyle.Fill };
-    private readonly ThemedFilterDropdown _registrationFilter = new(new[] { "All", "Pending", "Approved", "Rejected", "Expired" }) { Dock = DockStyle.Fill };
-    private readonly TableLayoutPanel _layout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Padding = new Padding(Space.L), Margin = Padding.Empty };
+    private readonly ThemedSearchBox _search = new() { Dock = DockStyle.Fill, Placeholder = "Search student ID, name, username or status...", Margin = new Padding(0, 4, 8, 4) };
+    private readonly TableLayoutPanel _layout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(Space.L), Margin = Padding.Empty };
     private readonly TableLayoutPanel _toolbar = new() { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
-    private readonly Panel _filters = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 8, 4) };
-    private readonly FlowLayoutPanel _tabs = new() { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-    private readonly FlowLayoutPanel _paging = new() { Dock = DockStyle.Right, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Width = 300, Margin = Padding.Empty };
+    private readonly TableLayoutPanel _pagination = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
+    private readonly FlowLayoutPanel _paging = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
     private readonly ThemedFilterDropdown _pageSize = new(new[] { "10", "25", "50", "100" }) { Size = new Size(68, 32) };
-    private readonly Label _rowsLabel = new() { Text = "Rows:", Size = new Size(42, 32), TextAlign = ContentAlignment.MiddleCenter };
+    private readonly Label _rowsLabel = new() { Text = "Rows:", AutoSize = false, Size = new Size(42, 32), TextAlign = ContentAlignment.MiddleCenter };
     private readonly Label _status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false };
     private readonly Label _count = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
     private readonly Label _pageNumber = new() { Width = 64, Height = 32, TextAlign = ContentAlignment.MiddleCenter };
-    private readonly Button _accounts = Make("Accounts", 102), _registrations = Make("Registrations", 116), _refresh = Make("Refresh", 84);
-    private readonly CenteredIconButton _provision = ActionButton("Create Account", IconChar.UserPlus), _reject = ActionButton("Reject", IconChar.Times);
-    private readonly CenteredIconButton _active = ActionButton("Archive Account", IconChar.Archive), _reset = ActionButton("Reset Credentials", IconChar.Key), _unlock = ActionButton("Unlock Account", IconChar.Unlock);
+    private readonly CenteredIconButton _refresh = ActionButton("Refresh", IconChar.SyncAlt);
     private readonly Button _prev = Make("‹", 36), _next = Make("›", 36);
     private IReadOnlyList<StudentAccountRow> _allAccounts = Array.Empty<StudentAccountRow>();
-    private IReadOnlyList<StudentRegistrationRow> _allRegistrations = Array.Empty<StudentRegistrationRow>();
-    private bool _registrationsMode, _loaded, _busy, _rendering;
+    private Dictionary<int, StudentRegistrationRow[]> _history = new();
+    private int _studentCount;
+    private bool _loaded, _busy, _rendering;
     private int _page = 1;
     private int PageSize => new[] { 10, 25, 50, 100 }[_pageSize.SelectedIndex];
     public bool IsBusy => _busy;
@@ -60,228 +62,332 @@ public sealed class StudentAccountsPage : ThemedUserControl
     {
         _repository = repository; _permissions = permissions;
         _layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (int h in new[] { 50, ModuleSummaryCardStrip.PreferredRowHeight, 40, 56, 32, 0, 60 })
+        foreach (int h in new[] { 50, ModuleSummaryCardStrip.PreferredRowHeight, 56, 36, 0, 60 })
             _layout.RowStyles.Add(h == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, h));
         _titleHost.Controls.Add(_title); _titleHost.Controls.Add(_back); _back.BringToFront();
-        _layout.Controls.Add(_titleHost, 0, 0); _layout.Controls.Add(_summary, 0, 1); _layout.Controls.Add(_tabs, 0, 2); _layout.Controls.Add(_toolbar, 0, 3);
-        _layout.Controls.Add(_status, 0, 4); _layout.Controls.Add(_grid, 0, 5);
-        var pagination = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-        pagination.Padding = new Padding(0, 12, 0, 0);
-        pagination.Controls.Add(_count); pagination.Controls.Add(_paging); _paging.Controls.AddRange(new Control[] { _next, _pageNumber, _prev, _pageSize, _rowsLabel });
+        _layout.Controls.Add(_titleHost, 0, 0); _layout.Controls.Add(_summary, 0, 1);
+        _layout.Controls.Add(_toolbar, 0, 2); _layout.Controls.Add(_status, 0, 3); _layout.Controls.Add(_grid, 0, 4);
+        _pagination.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _pagination.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
+        _pagination.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _pagination.Controls.Add(_count, 0, 0); _pagination.Controls.Add(_paging, 1, 0);
+        _paging.Controls.AddRange(new Control[] { _next, _pageNumber, _prev, _pageSize, _rowsLabel });
         foreach (Control child in _paging.Controls) child.Margin = new Padding(4, 8, 0, 0);
         _prev.Size = _next.Size = new Size(36, 32);
-        _layout.Controls.Add(pagination, 0, 6); Controls.Add(_layout);
-        foreach (float w in new[] { 0f, 148f, 56f, 112f }) _toolbar.ColumnStyles.Add(w == 0 ? new ColumnStyle(SizeType.Percent, 100) : new ColumnStyle(SizeType.Absolute, w));
-        _toolbar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _tabs.Controls.AddRange(new Control[] { _accounts, _registrations });
-        _accounts.Height = _registrations.Height = 32;
+        _layout.Controls.Add(_pagination, 0, 5); Controls.Add(_layout);
         _refresh.Dock = DockStyle.Fill; _refresh.Margin = new Padding(0, 4, 0, 4);
-        _toolbar.Controls.Add(_search, 0, 0); _toolbar.Controls.Add(_filters, 1, 0); _toolbar.Controls.Add(_sort, 2, 0); _toolbar.Controls.Add(_refresh, 3, 0);
-        _sort.Configure(new[] { "Student ID (A–Z)", "Student ID (Z–A)", "Full Name (A–Z)", "Full Name (Z–A)", "Status (A–Z)" }, () => _sortIndex, i => { _sortIndex = i; _page = 1; Render(); }); _filters.Controls.Add(_registrationFilter); _filters.Controls.Add(_accountFilter);
-        _registrationFilter.Visible = false;
+        _sort.Configure(new[] { "Name A–Z", "Name Z–A", "Account ID ↑", "Account ID ↓", "Student ID A–Z", "Student ID Z–A", "Status A–Z" },
+            () => _sortIndex, i => { _sortIndex = i; _page = 1; Render(); });
+        InstallToolbar();
         _details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _details.RowStyles.Add(new RowStyle(SizeType.Absolute, 98)); _details.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); _details.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
-        _details.Controls.Add(_header, 0, 0); _details.Controls.Add(_detailBody, 0, 1); _details.Controls.Add(_footer, 0, 2);
-        _detailBody.Controls.Add(_detailCard); _detailBody.Resize += (_, _) => ArrangeDetail();
+        _details.RowStyles.Add(new RowStyle(SizeType.Absolute, 98)); _details.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); _details.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+        _details.Controls.Add(_header, 0, 0); _details.Controls.Add(_scroll, 0, 1); _details.Controls.Add(_footer, 0, 2);
+        _detailBody.Controls.AddRange(new Control[] { _identityCard, _accountCard, _historyCard });
+        _scroll.SetContent(_detailBody); _detailBody.Resize += (_, _) => ArrangeDetail();
+        _accountCard.AddFields(_reasonLabel, _reason);
         _footer.Controls.AddRange(new Control[] { _provision, _reject, _active, _reset, _unlock, _cancel });
+        _active.Paint += (_, e) => IconButtonContent.DrawAction(e, _active, 1, _detailAccount?.AccountActive == true ? "Archive Account" : "Restore Account", _detailAccount?.AccountActive == false);
         _cancel.Click += (_, _) => CloseDetail(); Controls.Add(_details);
         _back.Click += (_, _) => { if (!_busy) BackRequested?.Invoke(this, EventArgs.Empty); };
-        _summary.Add("Linked accounts", IconChar.UserGraduate, () => Choose(false, 2));
-        _summary.Add("Pending review", IconChar.Clock, () => Choose(true, 1));
-        _summary.Add("No account", IconChar.UserPlus, () => Choose(false, 3));
+        _summary.Add("Total Students", IconChar.Users, () => _filter.ClearFilters());
+        _summary.Add("Active", IconChar.CheckCircle, () => ToggleStatus(1));
+        _summary.Add("Pending Review", IconChar.Clock, () => ToggleStatus(2));
+        _summary.Add("No Account", IconChar.UserPlus, () => ToggleStatus(3));
         _header.BackRequested += (_, _) => CloseDetail();
-        _accounts.Click += (_, _) => Choose(false, 0); _registrations.Click += (_, _) => Choose(true, 0);
         _refresh.Click += async (_, _) => await ReloadAsync();
         _search.TextChanged += (_, _) => { _page = 1; Render(); };
-        _accountFilter.SelectedIndexChanged += (_, _) => { _page = 1; Render(); }; _registrationFilter.SelectedIndexChanged += (_, _) => { _page = 1; Render(); };
+        _filter.SelectionChanged += (_, _) => { _page = 1; Render(); };
         _grid.CellClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "Actions") OpenDetail(_grid.Rows[e.RowIndex].DataBoundItem); };
         _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) OpenDetail(_grid.Rows[e.RowIndex].DataBoundItem); };
         _grid.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _grid.CurrentRow is { } row) { e.Handled = true; e.SuppressKeyPress = true; OpenDetail(row.DataBoundItem); } };
-        _grid.CellPainting += PaintChevron;
+        _grid.CellMouseEnter += (_, e) => _grid.Cursor = e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "Actions" ? Cursors.Hand : Cursors.Default;
+        _grid.MouseLeave += (_, _) => _grid.Cursor = Cursors.Default;
+        _grid.ShowCellToolTips = true;
+        _grid.CellToolTipTextNeeded += (_, e) => {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0 || e.RowIndex >= _grid.Rows.Count || _grid.Rows[e.RowIndex].DataBoundItem is not StudentAccountRow row) return;
+            e.ToolTipText = _grid.Columns[e.ColumnIndex].Name switch { "Actions" => "View Details", "Status" => StatusText(row), _ => string.Empty };
+        };
+        _grid.CellFormatting += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "Status" && _grid.Rows[e.RowIndex].DataBoundItem is StudentAccountRow row) { e.Value = StatusText(row); e.FormattingApplied = true; } };
+        _grid.CellPainting += PaintCell;
+        _grid.DataBindingComplete += (_, _) => {
+            foreach (DataGridViewRow row in _grid.Rows) if (row.DataBoundItem is StudentAccountRow account)
+            {
+                row.Cells["Actions"].ToolTipText = "View Details"; row.Cells["Status"].ToolTipText = StatusText(account);
+            }
+            _grid.ClearRowSelection();
+        };
         _pageSize.SelectedIndexChanged += (_, _) => { _page = 1; Render(); };
         _prev.Click += (_, _) => { _page--; Render(); }; _next.Click += (_, _) => { _page++; Render(); };
         _provision.Click += async (_, _) => await ProvisionAsync();
         _reject.Click += async (_, _) => await RejectAsync(_reason.SelectedIndex == 1);
         _active.Click += async (_, _) => await ChangeActiveAsync(); _reset.Click += async (_, _) => await ResetAsync(); _unlock.Click += async (_, _) => await UnlockAsync();
-        Resize += (_, _) => ArrangeDetail();
+        Resize += (_, _) => { InstallToolbar(); ArrangeDetail(); };
         ConfigureColumns(); RefreshActions(); ApplyTheme();
     }
+
     protected override async void OnLoad(EventArgs e) { base.OnLoad(e); await ReloadAsync(); }
     private static Button Make(string text, int width) => new() { Text = text, Width = width, Height = 36, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Margin = new Padding(0, 4, 8, 4), UseMnemonic = false };
-    private static CenteredIconButton ActionButton(string text, IconChar icon) => new() { Text = text, IconChar = icon, IconSize = 16, TextImageRelation = TextImageRelation.ImageBeforeText, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
-    private void Choose(bool registrations, int filter)
+    private static CenteredIconButton ActionButton(string text, IconChar icon) => new() { Text = text, IconChar = icon, IconFont = IconFont.Solid, IconSize = 18, TextImageRelation = TextImageRelation.ImageBeforeText, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
+    private void ToggleStatus(int index) { if (!_busy) _filter.SetStatusIndex(_filter.StatusIndex == index ? 0 : index); }
+    private bool? _compactToolbar;
+    private void InstallToolbar()
     {
-        if (_busy) return;
-        _rendering = true; _registrationsMode = registrations; _registrationFilter.Visible = registrations; _accountFilter.Visible = !registrations;
-        if (registrations) { _registrationFilter.BringToFront(); _registrationFilter.SelectedIndex = filter; }
-        else { _accountFilter.BringToFront(); _accountFilter.SelectedIndex = filter; }
-        _page = 1; ConfigureColumns(); Render(); ApplyTheme();
+        bool compact = ClientSize.Width < 590;
+        if (_compactToolbar == compact) return;
+        _compactToolbar = compact;
+        CatalogToolbarChrome.Install(_layout, _toolbar, _status, _search, _filter, _refresh, _sort, _chips, compact, true);
+        _toolbar.ColumnStyles[3].Width = compact ? 44 : 160;
+        _refresh.Text = compact ? "" : "Refresh";
+        _refresh.AccessibleName = "Refresh student accounts";
+        _title.Font = compact ? Theme.BodyStrong : Theme.Title;
+        _count.Font = compact ? Theme.Caption : Theme.Body;
     }
     private void ConfigureColumns()
     {
-        _rendering = true;
-        try
-        {
-            _grid.DataSource = null; _grid.Columns.Clear();
-            if (_registrationsMode)
-            {
-                Column("RegistrationId", "Request ID", 12, 70); Column("StudentNo", "Student ID", 18, 100); Column("FullName", "Full Name", 24, 140);
-                Column("Status", "Status", 15, 90); Column("SubmittedAt", "Submitted (UTC)", 18, 110, "MMM d, HH:mm"); Column("ExpiresAt", "Expires (UTC)", 18, 110, "MMM d, HH:mm");
-            }
-            else
-            {
-                Column("StudentNo", "Student ID", 18, 110); Column("FullName", "Full Name", 26, 150); Column("Username", "Username", 20, 115);
-                Column("AccountStatus", "Account Status", 26, 130); Column("UserId", "Account ID", 10, 70);
-            }
-        }
-
-        finally { _rendering = false; }
-        var chevron = new DataGridViewTextBoxColumn { Name = "Actions", HeaderText = "", Width = 55, MinimumWidth = 55, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable, ToolTipText = "View Details" };
-        _grid.Columns.Add(chevron);
+        _grid.Columns.Clear();
+        Column("UserId", "Account ID", 12, 92); Column("StudentNo", "Student ID", 23, 110);
+        Column("FullName", "Full Name", 35, 140); Column("Username", "Username", 30, 110);
+        AddFixed("Status", "Status", 90); AddFixed("Actions", "", 55);
+        _grid.Columns["Actions"].ToolTipText = "View Details";
+        _grid.CellBorderStyle = DataGridViewCellBorderStyle.None;
     }
-    private void Column(string property, string title, float weight, int minimum, string? format = null)
+    private void Column(string property, string title, float weight, int minimum)
     {
         var c = new DataGridViewTextBoxColumn { Name = property, DataPropertyName = property, HeaderText = title, FillWeight = weight, MinimumWidth = minimum, SortMode = DataGridViewColumnSortMode.NotSortable };
-        if (format is not null) c.DefaultCellStyle.Format = format;
         c.DefaultCellStyle.NullValue = "—"; _grid.Columns.Add(c);
+    }
+    private void AddFixed(string name, string title, int width)
+    {
+        var c = new DataGridViewTextBoxColumn { Name = name, HeaderText = title, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, Width = width, MinimumWidth = width, SortMode = DataGridViewColumnSortMode.NotSortable };
+        c.HeaderCell.Style.Alignment = c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+        c.HeaderCell.Style.Padding = c.DefaultCellStyle.Padding = Padding.Empty;
+        _grid.Columns.Add(c);
     }
     private async Task ReloadAsync()
     {
         if (_busy) return;
         _busy = true; _loaded = false; _summary.SetLoading(); _status.Text = "Loading student accounts…"; RefreshActions();
-        try { await LoadDataAsync(); }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); if (!IsDisposed) { _loaded = false; _grid.DataSource = null; _summary.SetUnavailable(); _status.Text = "Unable to load accounts. Select Refresh to retry."; } }
+        try
+        {
+            _permissions.Demand(RolePermission.StudentsManageAccounts);
+            var accounts = await _repository.GetAccountsAsync();
+            var registrations = await _repository.GetRegistrationsAsync();
+            if (IsDisposed || Disposing) return;
+            // An orphaned historical registration must remain accessible even though
+            // there is no student/account left to manage. Negative IDs are UI-only
+            // keys for these read-only projections and are never sent to a repository.
+            var knownStudentIds = accounts.Select(x => x.StudentId).ToHashSet();
+            var list = accounts.ToList();
+            _studentCount = accounts.Count;
+            _history = registrations.Where(x => x.StudentId.HasValue && knownStudentIds.Contains(x.StudentId.Value))
+                .GroupBy(x => x.StudentId!.Value).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.SubmittedAt).ThenByDescending(x => x.RegistrationId).ToArray());
+            foreach (var request in registrations.Where(x => !x.StudentId.HasValue || !knownStudentIds.Contains(x.StudentId.Value)))
+            {
+                int key = -request.RegistrationId;
+                _history[key] = new[] { request };
+                list.Add(new StudentAccountRow { StudentId = key, StudentNo = request.StudentNo ?? "—", FullName = $"Unlinked Registration #{request.RegistrationId}", StudentActive = false });
+            }
+            _allAccounts = list;
+            _loaded = true;
+            _summary.SetValues(accounts.Count, accounts.Count(x => StatusIndex(x) == 1), accounts.Count(x => StatusIndex(x) == 2), accounts.Count(x => StatusIndex(x) == 3));
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); if (!IsDisposed) { _grid.DataSource = null; _summary.SetUnavailable(); _status.Text = "Unable to load accounts. Select Refresh to retry."; } }
         finally { _busy = false; if (!IsDisposed) { if (_loaded) Render(); else RefreshActions(); } }
     }
-    private async Task LoadDataAsync()
+    private StudentRegistrationRow[] History(StudentAccountRow row) => _history.TryGetValue(row.StudentId, out var history) ? history : Array.Empty<StudentRegistrationRow>();
+    private int StatusIndex(StudentAccountRow row)
     {
-        _permissions.Demand(RolePermission.StudentsManageAccounts);
-        var accounts = await _repository.GetAccountsAsync();
-        var registrations = await _repository.GetRegistrationsAsync();
-        if (IsDisposed || Disposing) return;
-        _allAccounts = accounts; _allRegistrations = registrations; _loaded = true;
-        _summary.SetValues(accounts.Count(x => x.IsStudentAccount), registrations.Count(x => x.Status == "Pending"), accounts.Count(x => x.UserId is null));
+        // Account state takes precedence over historical registration decisions.
+        if (row.StudentId < 0) return 10;
+        if (row.UserId.HasValue && !row.IsStudentAccount) return 9;
+        if (!row.StudentActive || row.UserId.HasValue && !row.AccountActive) return 4;
+        if (row.UserId.HasValue)
+        {
+            if (!row.RoleActive) return 9;
+            if (row.LoginLocked || row.RecoveryLocked) return 7;
+            if (row.MustChangePassword) return 8;
+            return 1;
+        }
+        if (row.PendingRegistrationId.HasValue) return 2;
+        return History(row).FirstOrDefault()?.Status switch { "Rejected" => 5, "Expired" => 6, "Approved" => 9, _ => 3 };
     }
+    private string StatusText(StudentAccountRow row) => StatusIndex(row) switch
+    {
+        4 when !row.StudentActive => "Student Archived",
+        7 when row.LoginLocked && row.RecoveryLocked => "Login and Recovery Locked",
+        7 when row.LoginLocked => "Login Locked",
+        7 => "Recovery Locked",
+        9 when row.UserId.HasValue && !row.IsStudentAccount => "Identity Conflict",
+        9 when row.UserId.HasValue && !row.RoleActive => "Role Unavailable",
+        9 => "Account Requires Review",
+        var index => _filter.StatusOptions[index]
+    };
     private static bool Contains(string? value, string query) => value?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
     private void Render()
     {
         if (!_loaded || IsDisposed || _busy || _rendering) return;
-        string q = _search.Text.Trim(); int total;
-        _rendering = true;
-        try
+        string q = _search.Text.Trim();
+        var rows = _allAccounts.Where(x => (_filter.StatusIndex == 0 || StatusIndex(x) == _filter.StatusIndex) && (q.Length == 0 || Contains(x.StudentNo, q) || Contains(x.FullName, q) || Contains(x.Username, q) || Contains(x.UserId?.ToString(), q) || Contains(StatusText(x), q))).ToList();
+        var sorted = _sortIndex switch
         {
-            if (_registrationsMode)
-            {
-                string? status = _registrationFilter.SelectedIndex == 0 ? null : new[] { "", "Pending", "Approved", "Rejected", "Expired" }[_registrationFilter.SelectedIndex];
-                var rows = _allRegistrations.Where(x => (status is null || x.Status == status) && (q.Length == 0 || Contains(x.StudentNo, q) || Contains(x.FullName, q) || Contains(x.Status, q) || Contains(x.RegistrationId.ToString(), q))).ToList();
-                total = rows.Count; ClampPage(total); _grid.DataSource = Sort(rows, x => x.StudentNo, x => x.FullName, x => x.Status).Skip((_page - 1) * PageSize).Take(PageSize).ToList();
-            }
-            else
-            {
-                var rows = _allAccounts.Where(x => (_accountFilter.SelectedIndex switch { 1 => x.PendingRegistrationId.HasValue, 2 => x.IsStudentAccount, 3 => x.UserId is null, 4 => !x.StudentActive || (x.UserId.HasValue && !x.AccountActive), _ => true }) && (q.Length == 0 || Contains(x.StudentNo, q) || Contains(x.FullName, q) || Contains(x.Username, q) || Contains(x.AccountStatus, q))).ToList();
-                total = rows.Count; ClampPage(total); _grid.DataSource = Sort(rows, x => x.StudentNo, x => x.FullName, x => x.AccountStatus).Skip((_page - 1) * PageSize).Take(PageSize).ToList();
-            }
-            _grid.ClearRowSelection();
-        }
+            1 => rows.OrderByDescending(x => x.FullName, StringComparer.OrdinalIgnoreCase),
+            2 => rows.OrderBy(x => x.UserId is null).ThenBy(x => x.UserId),
+            3 => rows.OrderBy(x => x.UserId is null).ThenByDescending(x => x.UserId),
+            4 => rows.OrderBy(x => x.StudentNo, StringComparer.OrdinalIgnoreCase),
+            5 => rows.OrderByDescending(x => x.StudentNo, StringComparer.OrdinalIgnoreCase),
+            6 => rows.OrderBy(x => StatusText(x), StringComparer.OrdinalIgnoreCase),
+            _ => rows.OrderBy(x => x.FullName, StringComparer.OrdinalIgnoreCase)
+        };
+        int total = rows.Count, pages = Math.Max(1, (total + PageSize - 1) / PageSize);
+        _page = Math.Clamp(_page, 1, pages);
+        _rendering = true;
+        try { _grid.DataSource = sorted.ThenBy(x => x.StudentId).Skip((_page - 1) * PageSize).Take(PageSize).ToList(); _grid.ClearRowSelection(); }
         finally { _rendering = false; }
-        _count.Text = total == 0 ? "Showing 0 of 0" : $"Showing {(_page - 1) * PageSize + 1}–{Math.Min(total, _page * PageSize)} of {total}";
-        _pageNumber.Text = $"{_page} / {Math.Max(1, (total + PageSize - 1) / PageSize)}";
-        _prev.Enabled = _page > 1; _next.Enabled = _page * PageSize < total;
-        _summary.SetSelected(_registrationsMode && _registrationFilter.SelectedIndex == 1 ? 1 : !_registrationsMode && _accountFilter.SelectedIndex == 2 ? 0 : !_registrationsMode && _accountFilter.SelectedIndex == 3 ? 2 : -1);
+        _status.Text = _studentCount == _allAccounts.Count ? $"{total} of {_allAccounts.Count} students match." : $"{total} of {_allAccounts.Count} records match.";
+        _count.Text = total == 0 ? "Showing 0 records" : $"Showing {(_page - 1) * PageSize + 1}–{Math.Min(total, _page * PageSize)} of {total}";
+        _pageNumber.Text = $"{_page} / {pages}"; _prev.Enabled = _page > 1; _next.Enabled = _page < pages;
+        _summary.SetSelected(_filter.StatusIndex <= 3 ? _filter.StatusIndex : -1);
+        var chips = new List<(string Text, Action Remove)>();
+        if (_filter.StatusIndex != 0) chips.Add(("Status: " + _filter.StatusOptions[_filter.StatusIndex], _filter.ClearStatus));
+        CatalogToolbarChrome.ShowChips(_layout, _chips, chips, _filter.ClearFilters);
         RefreshActions();
     }
-    private void ClampPage(int total) => _page = Math.Clamp(_page, 1, Math.Max(1, (total + PageSize - 1) / PageSize));
-    private StudentRegistrationRow? SelectedRegistration => _detailOpen ? _detailRegistration : null;
     private StudentAccountRow? SelectedAccount => _detailOpen ? _detailAccount : null;
-    private StudentAccountRow? ProvisionTarget => SelectedAccount ?? (SelectedRegistration?.StudentId is int id ? _allAccounts.FirstOrDefault(x => x.StudentId == id) : null);
-    private int? SelectedPending => SelectedRegistration is { Status: "Pending" } registration ? registration.RegistrationId : SelectedAccount?.PendingRegistrationId;
+    private StudentAccountRow? ProvisionTarget => SelectedAccount;
+    private int? SelectedPending => SelectedAccount is { StudentId: > 0, UserId: null } account ? account.PendingRegistrationId : null;
     private bool CanManage => !_busy && _loaded && _permissions.Can(RolePermission.StudentsManageAccounts);
     private void RefreshActions()
     {
-        bool enabled = !_busy && _loaded;
-        _header.BackEnabled = !_busy; _back.Enabled = !_busy; _cancel.Enabled = !_busy; _refresh.Enabled = !_busy; _accounts.Enabled = _registrations.Enabled = _search.Enabled = _grid.Enabled = _sort.Enabled = _pageSize.Enabled = enabled;
-        _accountFilter.Enabled = _registrationFilter.Enabled = enabled;
-        if (_busy) { _prev.Enabled = _next.Enabled = false; }
-        var target = ProvisionTarget; var account = SelectedAccount; bool pending = SelectedPending.HasValue;
-        _provision.Visible = enabled && target is { StudentActive: true, UserId: null } && (!_registrationsMode || pending);
-        _provision.Text = pending ? "Approve Registration" : "Create Account";
+        bool enabled = CanManage;
+        _header.BackEnabled = !_busy; _back.Enabled = !_busy; _cancel.Enabled = !_busy; _refresh.Enabled = !_busy;
+        _search.Enabled = _grid.Enabled = _sort.Enabled = _filter.Enabled = _pageSize.Enabled = enabled;
+        if (!enabled) _prev.Enabled = _next.Enabled = false;
+        var account = SelectedAccount; bool pending = SelectedPending.HasValue;
+        _provision.Visible = enabled && account is { StudentId: > 0, StudentActive: true, UserId: null };
+        _provision.Text = pending ? "Approve" : "Create Account";
+        _provision.IconChar = pending ? IconChar.Check : IconChar.UserPlus;
         _reject.Visible = enabled && pending; _reason.Visible = _reasonLabel.Visible = _reject.Visible;
         _active.Visible = enabled && account is { IsStudentAccount: true } && (account.AccountActive || account.StudentActive && account.RoleActive);
-        _active.Text = account?.AccountActive == true ? "Archive Account" : "Restore Account";
+        _active.AccessibleName = account?.AccountActive == true ? "Archive Account" : "Restore Account";
         _reset.Visible = enabled && account is { IsStudentAccount: true, AccountActive: true, StudentActive: true, RoleActive: true };
         _unlock.Visible = _reset.Visible && (account?.LoginLocked == true || account?.RecoveryLocked == true);
-        _provision.IconChar = pending ? IconChar.Check : IconChar.UserPlus;
-        _active.IconChar = account?.AccountActive == true ? IconChar.Archive : IconChar.Undo;
         if (_detailOpen)
         {
             _footer.Configure(pending ? _reject : _unlock, _active, _provision.Visible ? _provision : _reset, _cancel, () => false);
-            _footer.ArrangeActions(); ArrangeDetail();
-        }
-        if (!_busy && _loaded)
-        {
-            _status.Text = SelectedRegistration is { } r ? $"Request #{r.RegistrationId} · {r.Status} · Reviewer: {r.ReviewerUserId?.ToString() ?? "—"} · {r.DecisionCode ?? "Awaiting review"}" :
-                account is not null ? $"{account.FullName} · Student record: {(account.StudentActive ? "Active" : "Archived")} · {account.AccountStatus}{(account.UserId.HasValue ? (account.HasPasskey ? " · Passkey set" : " · No passkey") : "")}" : _registrationsMode ? $"{_allRegistrations.Count} registration records. Open View Details to review." : $"{_allAccounts.Count} student records. Open View Details to manage.";
+            _active.Invalidate(); _footer.ArrangeActions(); ArrangeDetail();
         }
     }
-    private IEnumerable<T> Sort<T>(IEnumerable<T> rows, Func<T, string?> id, Func<T, string?> name, Func<T, string?> status) => _sortIndex switch
+    private void PaintCell(object? sender, DataGridViewCellPaintingEventArgs e)
     {
-        1 => rows.OrderByDescending(id, StringComparer.OrdinalIgnoreCase),
-        2 => rows.OrderBy(name, StringComparer.OrdinalIgnoreCase),
-        3 => rows.OrderByDescending(name, StringComparer.OrdinalIgnoreCase),
-        4 => rows.OrderBy(status, StringComparer.OrdinalIgnoreCase).ThenBy(id, StringComparer.OrdinalIgnoreCase),
-        _ => rows.OrderBy(id, StringComparer.OrdinalIgnoreCase)
-    };
-    private void PaintChevron(object? sender, DataGridViewCellPaintingEventArgs e)
-    {
-        if (e.RowIndex < 0 || e.ColumnIndex < 0 || _grid.Columns[e.ColumnIndex].Name != "Actions" || e.Graphics is not Graphics g) return;
-        e.Paint(e.CellBounds, DataGridViewPaintParts.Background | DataGridViewPaintParts.Border | DataGridViewPaintParts.SelectionBackground);
-        var b = e.CellBounds; int x = b.Left + b.Width / 2, y = b.Top + b.Height / 2;
-        var mode = g.SmoothingMode; g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using var pen = new Pen(Theme.Colors.Accent, 2.2f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round, LineJoin = System.Drawing.Drawing2D.LineJoin.Round };
-        g.DrawLines(pen, new[] { new Point(x - 4, y - 7), new Point(x + 3, y), new Point(x - 4, y + 7) }); g.SmoothingMode = mode; e.Handled = true;
+        if (e.RowIndex < 0 || e.ColumnIndex < 0 || e.Graphics is not Graphics g || _grid.Rows[e.RowIndex].DataBoundItem is not StudentAccountRow row) return;
+        var c = Theme.Colors; var b = e.CellBounds;
+        using (var fill = new SolidBrush(e.RowIndex % 2 == 0 ? c.Surface : c.SurfaceAlt)) g.FillRectangle(fill, b);
+        using (var divider = new Pen(c.Border)) g.DrawLine(divider, b.Left, b.Bottom - 1, b.Right, b.Bottom - 1);
+        string column = _grid.Columns[e.ColumnIndex].Name;
+        int x = b.Left + b.Width / 2, y = b.Top + b.Height / 2;
+        var mode = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
+        if (column == "Actions")
+        {
+            using var pen = new Pen(c.Accent, 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            g.DrawLines(pen, new[] { new Point(x - 4, y - 7), new Point(x + 3, y), new Point(x - 4, y + 7) });
+        }
+        else if (column == "Status")
+        {
+            int state = StatusIndex(row);
+            var warning = Theme.Mode == ThemeMode.Dark ? Color.FromArgb(251, 191, 100) : Color.FromArgb(154, 77, 0);
+            using var pen = new Pen(state == 1 ? c.PillGoodText : state is 2 or 7 or 8 ? warning : state is 4 or 5 or 9 ? c.Danger : c.TextMuted, 2f);
+            g.DrawEllipse(pen, x - 9, y - 9, 18, 18);
+            if (state == 1) g.DrawLines(pen, new[] { new Point(x - 5, y), new Point(x - 1, y + 4), new Point(x + 6, y - 4) });
+            else if (state is 2 or 6) g.DrawLines(pen, new[] { new Point(x, y - 5), new Point(x, y), new Point(x + 4, y + 2) });
+            else if (state == 7) { g.DrawArc(pen, x - 3, y - 6, 6, 8, 180, 180); g.DrawRectangle(pen, x - 4, y - 2, 8, 6); }
+            else if (state == 8) { g.DrawEllipse(pen, x - 5, y - 5, 6, 6); g.DrawLine(pen, x, y, x + 5, y + 5); g.DrawLine(pen, x + 2, y + 2, x + 5, y - 1); }
+            else if (state == 10) { g.DrawRectangle(pen, x - 4, y - 5, 8, 10); g.DrawLine(pen, x - 2, y - 1, x + 2, y - 1); }
+            else if (state == 5) { g.DrawLine(pen, x - 4, y - 4, x + 4, y + 4); g.DrawLine(pen, x + 4, y - 4, x - 4, y + 4); }
+            else if (state == 9) { g.DrawLine(pen, x, y - 5, x, y + 1); g.DrawLine(pen, x, y + 4, x, y + 5); }
+            else { g.DrawLine(pen, x - 4, y, x + 4, y); if (state == 3) g.DrawLine(pen, x, y - 4, x, y + 4); }
+        }
+        else e.Paint(b, DataGridViewPaintParts.ContentForeground);
+        g.SmoothingMode = mode; e.Handled = true;
     }
     private void OpenDetail(object? row)
     {
-        if (!CanManage || _detailOpen || row is not StudentAccountRow && row is not StudentRegistrationRow) return;
-        _detailAccount = row as StudentAccountRow; _detailRegistration = row as StudentRegistrationRow; _detailOpen = true;
-        foreach (var label in _detailValues) { _detailCard.Controls.Remove(label); label.Dispose(); }
-        _detailValues.Clear();
-        var account = ProvisionTarget; var request = _detailRegistration ?? (_detailAccount?.PendingRegistrationId is int id ? _allRegistrations.FirstOrDefault(x => x.RegistrationId == id) : null);
-        _header.HeadingText = request is not null ? "Registration Details" : "Student Account Details";
-        _header.SubtitleText = "Review the verified student identity and account information.";
-        AddDetail("Student ID", account?.StudentNo ?? request?.StudentNo); AddDetail("Full Name", account?.FullName ?? request?.FullName);
-        AddDetail("Username", account?.Username); AddDetail("Account Status", account?.AccountStatus);
-        if (request is not null) { AddDetail("Request ID", request.RegistrationId.ToString()); AddDetail("Registration Status", request.Status); AddDetail("Submitted (UTC)", request.SubmittedAt.ToString("MMM d, yyyy HH:mm")); AddDetail("Decision", request.DecisionCode switch { "IdentityNotVerified" => "Identity Not Verified", "NotEligible" => "Not Eligible", "IdentityVerified" => "Identity Verified", _ => request.DecisionCode }); }
-        else { AddDetail("Account ID", account?.UserId?.ToString()); AddDetail("Recovery Passkey", account?.HasPasskey == true ? "Configured" : "Not Configured"); }
-        if (!_detailCard.Controls.Contains(_reason)) _detailCard.AddFields(_reasonLabel, _reason);
-        _reason.SelectedIndex = 0; _layout.Visible = false; _details.Visible = true; _details.BringToFront(); RefreshActions(); ApplyTheme(); ArrangeDetail();
+        if (!CanManage || _detailOpen || row is not StudentAccountRow account) return;
+        _detailAccount = account; _detailOpen = true;
+        foreach (var field in _fields) { field.Card.Controls.Remove(field.Caption); field.Card.Controls.Remove(field.Value); field.Caption.Dispose(); field.Value.Dispose(); }
+        _fields.Clear();
+        _header.HeadingText = account.StudentId < 0 ? "Registration History Details" : "Student Account Details";
+        _header.SubtitleText = account.StudentId < 0 ? "Historical request without a current student record. Read-only." : "Review the linked student, account status and registration history.";
+        AddDetail(_identityCard, "Account ID", account.UserId?.ToString()); AddDetail(_identityCard, "Student ID", account.StudentNo);
+        AddDetail(_identityCard, "Full Name", account.StudentId < 0 ? "Not Available" : account.FullName); AddDetail(_identityCard, "Student Record", account.StudentId < 0 ? "Not Available" : account.StudentActive ? "Active" : "Archived");
+        AddDetail(_accountCard, "Username", account.Username); AddDetail(_accountCard, "Status", StatusText(account));
+        AddDetail(_accountCard, "Recovery Passkey", account.UserId is null ? "Not Applicable" : account.HasPasskey ? "Configured" : "Not Configured");
+        AddDetail(_accountCard, "Password Change", account.UserId is null ? "Not Applicable" : account.MustChangePassword ? "Required" : "Not Required");
+        var history = History(account);
+        if (history.Length == 0) AddDetail(_historyCard, "Registration Requests", "No Registration History");
+        foreach (var request in history)
+        {
+            AddDetail(_historyCard, $"Request #{request.RegistrationId} — {request.Status}", $"Submitted: {request.SubmittedAt:MMM d, yyyy HH:mm} UTC");
+            AddDetail(_historyCard, "Expires (UTC)", request.ExpiresAt.ToString("MMM d, yyyy HH:mm"));
+            AddDetail(_historyCard, "Review Decision", request.DecisionCode switch { "IdentityNotVerified" => "Identity Not Verified", "NotEligible" => "Not Eligible", "IdentityVerified" => "Identity Verified", _ => request.DecisionCode ?? "Awaiting Review" });
+            AddDetail(_historyCard, "Reviewed (UTC)", request.ReviewedAt?.ToString("MMM d, yyyy HH:mm"));
+            AddDetail(_historyCard, "Reviewer Account ID", request.ReviewerUserId?.ToString());
+            AddDetail(_historyCard, "Linked Account ID", request.AccountUserId?.ToString());
+        }
+        _reason.SelectedIndex = 0; _layout.Visible = false; _details.Visible = true; _details.BringToFront();
+        RefreshActions(); ApplyTheme(); ArrangeDetail();
     }
-    private void AddDetail(string caption, string? text)
+    private void AddDetail(ThemedSectionCard card, string caption, string? text)
     {
-        var label = new Label { Text = caption + ":   " + (string.IsNullOrWhiteSpace(text) ? "—" : text), AutoSize = false, UseMnemonic = false, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12, 3, 12, 3) };
-        label.Paint += (_, e) => { using var pen = new Pen(Theme.Colors.Border); e.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, label.Width - 1), Math.Max(0, label.Height - 1)); };
-        _detailValues.Add(label); _detailCard.AddFields(label);
+        var label = new Label { Text = caption, AutoSize = false, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft };
+        var value = new Label { Text = string.IsNullOrWhiteSpace(text) ? "—" : text, AutoSize = false, UseMnemonic = false, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12, 3, 12, 3), TabStop = false };
+        value.Paint += (_, e) => { using var pen = new Pen(Theme.Colors.Border); e.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, value.Width - 1), Math.Max(0, value.Height - 1)); };
+        card.AddFields(label, value); _fields.Add((card, label, value));
     }
     private void ArrangeDetail()
     {
-        if (!_detailOpen || _detailBody.ClientSize.Width < 80) return;
-        int w = Math.Max(60, _detailBody.ClientSize.Width - 22), pad = 16, gap = 12; bool two = w >= 660; int fw = two ? (w - 2 * pad - gap) / 2 : w - 2 * pad;
-        int y = _detailCard.ArrangeHeading(w, pad);
-        for (int i = 0; i < _detailValues.Count; i++) { int col = two ? i % 2 : 0, row = two ? i / 2 : i; _detailValues[i].SetBounds(pad + col * (fw + gap), y + row * 50, fw, 40); }
-        y += ((_detailValues.Count + (two ? 1 : 0)) / (two ? 2 : 1)) * 50;
-        if (_reason.Visible) { _reasonLabel.SetBounds(pad, y, fw, 22); _reason.SetBounds(pad, y + 24, fw, 40); y += 76; }
-        _detailCard.Size = new Size(w, y + pad); _footer.ArrangeActions();
+        if (!_detailOpen || _arranging || _detailBody.ClientSize.Width < 100) return;
+        _arranging = true;
+        try
+        {
+            int w = _detailBody.ClientSize.Width, gap = Space.M;
+            bool two = w >= 580;
+            int first = two ? (w - gap) / 2 : w;
+            int second = two ? w - gap - first : w;
+            int identityHeight = ArrangeCard(_identityCard, first, 1);
+            int accountHeight = ArrangeCard(_accountCard, second, 1);
+            int historyY = two ? Math.Max(identityHeight, accountHeight) + gap : identityHeight + gap + accountHeight + gap;
+            _identityCard.SetBounds(0, 0, first, identityHeight);
+            _accountCard.SetBounds(two ? first + gap : 0, two ? 0 : identityHeight + gap, second, accountHeight);
+            int historyHeight = ArrangeCard(_historyCard, w, w >= 680 ? 2 : 1);
+            _historyCard.SetBounds(0, historyY, w, historyHeight);
+            _detailBody.Height = historyY + historyHeight + 2;
+            _footer.ArrangeActions();
+        }
+        finally { _arranging = false; }
+        _scroll.RefreshMetrics();
+    }
+    private int ArrangeCard(ThemedSectionCard card, int width, int cols)
+    {
+        int pad = Space.L, gap = Space.M, y = card.ArrangeHeading(width, pad), i = 0;
+        int fieldWidth = Math.Max(1, (width - 2 * pad - (cols - 1) * gap) / cols);
+        foreach (var field in _fields.Where(x => x.Card == card))
+        {
+            int x = pad + i % cols * (fieldWidth + gap), top = y + i / cols * 74;
+            field.Caption.SetBounds(x, top, fieldWidth, 22); field.Value.SetBounds(x, top + 24, fieldWidth, 40); i++;
+        }
+        y += (i + cols - 1) / cols * 74;
+        if (card == _accountCard && _reason.Visible) { _reasonLabel.SetBounds(pad, y, fieldWidth, 22); _reason.SetBounds(pad, y + 24, fieldWidth, 40); y += 74; }
+        return y + pad;
     }
     private void CloseDetail()
     {
         if (_busy || !_detailOpen) return;
-        _detailOpen = false; _detailAccount = null; _detailRegistration = null; _details.Visible = false; _layout.Visible = true; _layout.BringToFront(); Render();
+        _detailOpen = false; _detailAccount = null; _details.Visible = false; _layout.Visible = true; _layout.BringToFront(); Render();
     }
     private async Task ProvisionAsync()
     {
-        if (!CanManage || ProvisionTarget is not { StudentActive: true, UserId: null } target) return;
+        if (!CanManage || ProvisionTarget is not { StudentId: > 0, StudentActive: true, UserId: null } target) return;
         int? registrationId = SelectedPending;
-        if (_registrationsMode && registrationId is null) return;
         using var dialog = new StudentProvisionDialog(target.StudentNo, target.FullName, registrationId.HasValue);
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
         await MutateAsync(async () => {
@@ -337,19 +443,31 @@ public sealed class StudentAccountsPage : ThemedUserControl
     protected override void ApplyTheme()
     {
         base.ApplyTheme(); var c = Theme.Colors;
-        foreach (var p in new Control[] { _layout, _toolbar, _tabs, _paging, _filters, _details, _detailBody, _titleHost }) p.BackColor = c.Background;
-        _title.Font = Theme.Title; _title.ForeColor = c.Text; _rowsLabel.Font = Theme.Caption; _rowsLabel.ForeColor = c.TextMuted;
+        foreach (var p in new Control[] { _layout, _toolbar, _paging, _pagination, _details, _detailBody, _titleHost }) p.BackColor = c.Background;
+        _title.Font = _compactToolbar == true ? Theme.BodyStrong : Theme.Title; _title.ForeColor = c.Text;
+        _rowsLabel.Font = Theme.Caption; _rowsLabel.ForeColor = c.TextMuted;
         _reasonLabel.Font = Theme.Body; _reasonLabel.ForeColor = c.Text; _reasonLabel.BackColor = c.Surface;
-        foreach (var v in _detailValues) { v.Font = Theme.Body; v.BackColor = c.SurfaceAlt; v.ForeColor = c.Text; v.Invalidate(); }
-        _status.ForeColor = _count.ForeColor = _pageNumber.ForeColor = c.TextMuted; _status.Font = Theme.Caption; _count.Font = Theme.Body; _pageNumber.Font = Theme.Body;
-        foreach (Button b in new Button[] { _accounts, _registrations, _refresh, _provision, _reject, _active, _reset, _unlock, _prev, _next, _back, _cancel })
+        foreach (var field in _fields)
         {
-            bool primary = b == _provision || b == (_registrationsMode ? _registrations : _accounts);
-            b.Font = Theme.BodyStrong; b.BackColor = primary ? c.Accent : c.Surface; b.ForeColor = primary ? c.OnAccent : c.Text;
-            if (b == _reject) b.ForeColor = c.Danger;
-            if (b is IconButton icon) icon.IconColor = b == _reject ? c.Danger : primary ? c.OnAccent : c.Accent;
-            b.FlatAppearance.BorderColor = primary ? c.Accent : c.Border; b.FlatAppearance.MouseOverBackColor = primary ? ControlPaint.Light(c.Accent, .08f) : c.AccentSoft;
+            field.Caption.Font = Theme.Body; field.Caption.BackColor = c.Surface; field.Caption.ForeColor = c.Text;
+            field.Value.Font = Theme.BodyStrong; field.Value.BackColor = c.SurfaceAlt; field.Value.ForeColor = c.Text; field.Value.Invalidate();
         }
-        _header.ApplyTheme(); _grid.ApplyTheme(); _sort.ApplyTheme();
+        _status.ForeColor = _count.ForeColor = c.TextMuted; _pageNumber.ForeColor = c.Text;
+        _status.Font = Theme.Caption; _count.Font = _compactToolbar == true ? Theme.Caption : Theme.Body; _pageNumber.Font = Theme.Body;
+        foreach (Button button in new Button[] { _refresh, _provision, _reject, _active, _reset, _unlock, _prev, _next, _cancel })
+        {
+            bool primary = button == _provision, danger = button == _reject;
+            button.Font = button == _cancel ? Theme.Body : Theme.BodyStrong;
+            button.BackColor = primary ? Color.FromArgb(34, 139, 86) : danger ? Color.FromArgb(173, 57, 57) : button == _cancel ? c.SurfaceAlt : c.Surface;
+            button.ForeColor = primary || danger ? Color.White : c.Text;
+            button.FlatAppearance.BorderSize = primary || danger ? 0 : 1;
+            button.FlatAppearance.BorderColor = c.Border;
+            button.FlatAppearance.MouseOverBackColor = primary || danger ? ControlPaint.Light(button.BackColor, .08f) : c.SurfaceAlt;
+            button.FlatAppearance.MouseDownBackColor = primary || danger ? ControlPaint.Dark(button.BackColor, .12f) : c.AccentSoft;
+            if (button == _cancel) button.FlatAppearance.MouseOverBackColor = c.AccentSoft;
+            if (button == _active) { button.FlatAppearance.MouseOverBackColor = Color.Empty; button.FlatAppearance.MouseDownBackColor = Color.Empty; }
+            if (button is IconButton icon) icon.IconColor = primary || danger ? Color.White : c.Accent;
+        }
+        _back.RefreshTheme(); _header.ApplyTheme(); _grid.ApplyTheme(); _grid.CellBorderStyle = DataGridViewCellBorderStyle.None; _filter.ApplyTheme(); _sort.ApplyTheme(); _pageSize.ApplyTheme(); _reason.ApplyTheme();
     }
 }

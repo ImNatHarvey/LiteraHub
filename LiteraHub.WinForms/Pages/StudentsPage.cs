@@ -19,7 +19,7 @@ public sealed class StudentsPage : ThemedUserControl
     private readonly StudentAccountRepository? _studentAccounts;
     private StudentAccountsPage? _accountPage;
     private readonly Panel _titleRow = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
-    private readonly CenteredIconButton _manageAccounts = new() { Text = "Student Accounts", Dock = DockStyle.Right, Width = 160, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, IconChar = IconChar.User, IconSize = 18, ImageAlign = ContentAlignment.MiddleCenter, TextAlign = ContentAlignment.MiddleCenter, TextImageRelation = TextImageRelation.ImageBeforeText };
+    private readonly CenteredIconButton _manageAccounts = new() { Text = "Student Accounts", Dock = DockStyle.Right, Width = 160, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, IconChar = IconChar.User, IconFont = IconFont.Solid, IconSize = 20, ImageAlign = ContentAlignment.MiddleCenter, TextAlign = ContentAlignment.MiddleCenter, TextImageRelation = TextImageRelation.ImageBeforeText };
     public bool AccountOperationInProgress => _accountPage?.IsBusy == true;
     private readonly IPermissionService _permissions;
     private readonly Panel _host = new() { Dock = DockStyle.Fill };
@@ -504,7 +504,7 @@ public sealed class StudentsPage : ThemedUserControl
         foreach (Control control in new Control[] { _host, _layout, _toolbar, _pagination, _pageControls, _resultsHost }) control.BackColor = c.Background;
         _titleRow.BackColor = c.Background;
         _manageAccounts.IconColor = c.Accent; _manageAccounts.BackColor = c.Surface; _manageAccounts.ForeColor = c.Text; _manageAccounts.Font = Theme.BodyStrong;
-        _manageAccounts.FlatAppearance.BorderColor = c.Border; _manageAccounts.FlatAppearance.MouseOverBackColor = c.AccentSoft;
+        _manageAccounts.FlatAppearance.BorderColor = c.Border; _manageAccounts.FlatAppearance.BorderSize = 1; _manageAccounts.FlatAppearance.MouseOverBackColor = c.SurfaceAlt;
         _heading.ForeColor = c.Text;
         _heading.Font = _compact ? Theme.BodyStrong : Theme.Title;
         _status.ForeColor = c.TextMuted;

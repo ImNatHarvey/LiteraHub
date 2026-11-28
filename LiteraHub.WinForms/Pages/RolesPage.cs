@@ -19,7 +19,7 @@ public sealed class RolesPage : ThemedUserControl
     private readonly Panel _host = new() { Dock = DockStyle.Fill };
     private readonly TableLayoutPanel _layout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(Space.L), Margin = Padding.Empty };
     public event EventHandler? BackRequested;
-    private readonly DetailsPageHeader.DetailsBackButton _back = new() { Text = "Back to Users", Dock = DockStyle.Right, Width = 160 };
+    private readonly DetailsPageHeader.DetailsBackButton _back = new() { Text = "Back", Dock = DockStyle.Right, Width = 160 };
     private readonly Label _title = new() { Text = "Roles & Permissions", UseMnemonic = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
     private readonly TableLayoutPanel _toolbar = new() { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty };
     private readonly ThemedSearchBox _search = new() { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 8, 4), Placeholder = "Search role name or role ID..." };

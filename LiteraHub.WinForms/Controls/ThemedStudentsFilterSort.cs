@@ -13,6 +13,10 @@ namespace LiteraHub.WinForms.Controls;
 public sealed class ThemedStudentsFilterSort : IconButton
 {
     private Form? _popup;
+    private readonly bool _accountMode;
+    public string[] StatusOptions => _accountMode
+        ? new[] { "All", "Active", "Pending Review", "No Account", "Archived", "Rejected", "Expired", "Locked", "Password Change Required", "Attention Required", "Unlinked History" }
+        : new[] { "All", "Active", "Archived" };
     public int StatusIndex { get; private set; }
     public int GenderIndex { get; private set; }
     public int SortIndex { get; private set; }
@@ -34,7 +38,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
     public void ClearGender() { GenderIndex = 0; SelectionChanged?.Invoke(this, EventArgs.Empty); }
     public void SetStatusIndex(int index)
     {
-        if (index is < 0 or > 2) throw new ArgumentOutOfRangeException(nameof(index));
+        if (index < 0 || index >= StatusOptions.Length) throw new ArgumentOutOfRangeException(nameof(index));
         if (StatusIndex == index) return;
         StatusIndex = index;
         SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -44,8 +48,11 @@ public sealed class ThemedStudentsFilterSort : IconButton
     public string[] SortOptions => new[] { "Name A–Z", "Name Z–A", "ID A–Z", "ID Z–A", "Newest" };
 
 
-    public ThemedStudentsFilterSort()
+    public ThemedStudentsFilterSort() : this(false) { }
+
+    public ThemedStudentsFilterSort(bool accountMode)
     {
+        _accountMode = accountMode;
         FlatStyle = FlatStyle.Flat;
         Cursor = Cursors.Hand;
         TextAlign = ContentAlignment.MiddleCenter;
@@ -77,7 +84,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
         FlatAppearance.MouseDownBackColor = c.AccentSoft;
         Text = "";
         IconColor = c.Accent;
-        AccessibleName = "Filter students";
+        AccessibleName = _accountMode ? "Filter student accounts" : "Filter students";
         Invalidate();
     }
 
@@ -252,30 +259,34 @@ public sealed class ThemedStudentsFilterSort : IconButton
             sub.Activate();
         }
 
-        Heading("RECORD STATUS");
-        string[] statuses = { "All", "Active", "Archived" };
-        string[] statusIcons = { "all", "active", "inactive" };
+        Heading(_accountMode ? "ACCOUNT STATUS" : "RECORD STATUS");
+        string[] statuses = StatusOptions;
+        string[] statusIcons = _accountMode ? new[] { "all", "active", "clock", "all", "inactive", "rejected", "date", "clock", "clock", "rejected", "category" } : new[] { "all", "active", "inactive" };
         for (int i = 0; i < statuses.Length; i++)
         {
             int index = i;
             Option(statuses[i], statusIcons[i], StatusIndex == i, () => StatusIndex = index);
         }
 
-        Heading("GENDER");
-        Option(GenderIndex == 0 ? "All Genders" :
-            "Gender: " + new[] { "All", "Male", "Female", "Other / Unspecified" }[GenderIndex],
-            "submenu", GenderIndex != 0, () => { },
-            child: true, openChild: anchor =>
-            {
-                string[] names = { "All Genders", "Male", "Female", "Other / Unspecified" };
-                var choices = new List<(string, string, bool, Action)>();
-                for (int i = 0; i < names.Length; i++)
+        if (!_accountMode)
+        {
+            Heading("GENDER");
+            Option(GenderIndex == 0 ? "All Genders" :
+                "Gender: " + new[] { "All", "Male", "Female", "Other / Unspecified" }[GenderIndex],
+                "submenu", GenderIndex != 0, () => { },
+                child: true, openChild: anchor =>
                 {
-                    int index = i;
-                    choices.Add((names[i], "category", GenderIndex == i, () => GenderIndex = index));
-                }
-                OpenSubmenu(anchor, "GENDER", choices);
-            });
+                    string[] names = { "All Genders", "Male", "Female", "Other / Unspecified" };
+                    var choices = new List<(string, string, bool, Action)>();
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        int index = i;
+                        choices.Add((names[i], "category", GenderIndex == i, () => GenderIndex = index));
+                    }
+                    OpenSubmenu(anchor, "GENDER", choices);
+                });
+
+        }
 
         Heading("OPTIONS");
         Option("Reset Filters", "reset", false, () =>
@@ -386,7 +397,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             int x = Width - 24, y = Height / 2;
             Color ink = _icon == "active" ? c.PillGoodText
-                : _icon == "inactive" ? c.Danger : c.TextMuted;
+                : _icon is "inactive" or "rejected" ? c.Danger : _icon == "clock" ? (Theme.Mode == ThemeMode.Dark ? Color.FromArgb(251, 191, 100) : Color.FromArgb(154, 77, 0)) : c.TextMuted;
             using var pen = new Pen(ink, 1.8f)
             {
                 StartCap = LineCap.Round,
@@ -401,6 +412,15 @@ public sealed class ThemedStudentsFilterSort : IconButton
                     if (_icon == "active")
                         g.DrawLines(pen, new[] { new Point(x - 4, y), new Point(x - 1, y + 3), new Point(x + 5, y - 4) });
                     else g.DrawLine(pen, x - 4, y, x + 4, y);
+                    break;
+                case "clock":
+                    g.DrawEllipse(pen, x - 8, y - 8, 16, 16);
+                    g.DrawLines(pen, new[] { new Point(x, y - 5), new Point(x, y), new Point(x + 4, y + 2) });
+                    break;
+                case "rejected":
+                    g.DrawEllipse(pen, x - 8, y - 8, 16, 16);
+                    g.DrawLine(pen, x - 3, y - 3, x + 3, y + 3);
+                    g.DrawLine(pen, x + 3, y - 3, x - 3, y + 3);
                     break;
                 case "all":
                     g.DrawEllipse(pen, x - 7, y - 7, 14, 14);
