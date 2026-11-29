@@ -9,7 +9,7 @@ namespace LiteraHub.WinForms.Controls;
 
 public sealed class ThemedFilterDropdown : Button
 {
-    private readonly string[] _options;
+    private string[] _options;
     private int _selectedIndex;
     private Form? _popup;
 
@@ -64,6 +64,19 @@ public sealed class ThemedFilterDropdown : Button
         Theme.Changed += HandleThemeChanged;
 
         ApplyTheme();
+    }
+
+    /// <summary>Replace the available choices while keeping the existing themed popup.</summary>
+    public void SetOptions(string[] options, int selectedIndex = 0)
+    {
+        if (options is null || options.Length == 0)
+            throw new ArgumentException("At least one option is required.", nameof(options));
+
+        _popup?.Close();
+        _options = (string[])options.Clone();
+        _selectedIndex = Math.Clamp(selectedIndex, 0, _options.Length - 1);
+        UpdateCaption();
+        SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void UpdateCaption()

@@ -15,7 +15,8 @@ public sealed class ThemedStudentsFilterSort : IconButton
     private Form? _popup;
     private readonly bool _accountMode;
     private readonly bool _loanMode;
-    public string[] StatusOptions => _loanMode ? new[] { "All", "Borrowed", "Due Today", "Overdue", "Returned" } : _accountMode
+    private readonly bool _copyMode;
+    public string[] StatusOptions => _copyMode ? new[] { "All", "Available", "Borrowed", "Reserved", "Unavailable", "Maintenance", "Retired" } : _loanMode ? new[] { "All", "Borrowed", "Due Today", "Overdue", "Returned" } : _accountMode
         ? new[] { "All", "Active", "Pending", "No Account", "Disabled", "Rejected" }
         : new[] { "All", "Active", "Archived" };
     public int StatusIndex { get; private set; }
@@ -53,8 +54,11 @@ public sealed class ThemedStudentsFilterSort : IconButton
 
     public ThemedStudentsFilterSort(bool accountMode) : this(accountMode, false) { }
 
-    public ThemedStudentsFilterSort(bool accountMode, bool loanMode)
+    public ThemedStudentsFilterSort(bool accountMode, bool loanMode) : this(accountMode, loanMode, false) { }
+
+    public ThemedStudentsFilterSort(bool accountMode, bool loanMode, bool copyMode)
     {
+        _copyMode = copyMode;
         _accountMode = accountMode;
         _loanMode = loanMode;
         FlatStyle = FlatStyle.Flat;
@@ -88,7 +92,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
         FlatAppearance.MouseDownBackColor = c.AccentSoft;
         Text = "";
         IconColor = c.Accent;
-        AccessibleName = _loanMode ? "Filter loans" : _accountMode ? "Filter student accounts" : "Filter students";
+        AccessibleName = _copyMode ? "Filter copies" : _loanMode ? "Filter loans" : _accountMode ? "Filter student accounts" : "Filter students";
         Invalidate();
     }
 
@@ -263,16 +267,16 @@ public sealed class ThemedStudentsFilterSort : IconButton
             sub.Activate();
         }
 
-        Heading(_loanMode ? "LOAN STATUS" : _accountMode ? "ACCOUNT STATUS" : "RECORD STATUS");
+        Heading(_copyMode ? "COPY STATUS" : _loanMode ? "LOAN STATUS" : _accountMode ? "ACCOUNT STATUS" : "RECORD STATUS");
         string[] statuses = StatusOptions;
-        string[] statusIcons = _loanMode ? new[] { "all", "loan", "clock", "overdue", "active" } : _accountMode ? new[] { "all", "active", "clock", "all", "inactive", "rejected" } : new[] { "all", "active", "inactive" };
+        string[] statusIcons = _copyMode ? new[] { "all", "active", "loan", "clock", "inactive", "clock", "inactive" } : _loanMode ? new[] { "all", "loan", "clock", "overdue", "active" } : _accountMode ? new[] { "all", "active", "clock", "all", "inactive", "rejected" } : new[] { "all", "active", "inactive" };
         for (int i = 0; i < statuses.Length; i++)
         {
             int index = i;
             Option(statuses[i], statusIcons[i], StatusIndex == i, () => StatusIndex = index);
         }
 
-        if (!_accountMode && !_loanMode)
+        if (!_accountMode && !_loanMode && !_copyMode)
         {
             Heading("GENDER");
             Option(GenderIndex == 0 ? "All Genders" :

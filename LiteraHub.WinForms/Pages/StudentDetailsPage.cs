@@ -35,6 +35,16 @@ public sealed class StudentDetailsPage : ThemedUserControl
     private readonly Button _archive = new() { FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Text = "" };
     private readonly Button _delete = new() { FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Text = "" };
     private readonly Button _cancel = new() { FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Text = "Cancel", Visible = false };
+    private readonly CenteredIconButton _copyStudentId = new()
+    {
+        Text = "Copy ID",
+        AccessibleName = "Copy Student ID",
+        IconChar = IconChar.Copy,
+        IconSize = 16,
+        TextOnly = false,
+        Visible = false,
+        Cursor = Cursors.Hand
+    };
     private readonly AvatarView _avatar = new();
     private readonly Dictionary<string, ThemedTextField> _inputs = new();
     private readonly Dictionary<string, Label> _viewInputs = new();
@@ -150,7 +160,14 @@ public sealed class StudentDetailsPage : ThemedUserControl
         _studentCard = new ThemedSectionCard(_studentHeading, IconChar.UserGraduate);
         _addressCard = new ThemedSectionCard(_addressHeading, IconChar.Home);
         _contactCard = new ThemedSectionCard(_contactHeading, IconChar.UserAlt);
-        _studentCard.AddFields(_avatar);
+        _studentCard.AddFields(_avatar, _copyStudentId);
+        _toolTip.SetToolTip(_copyStudentId, "Copy Student ID");
+        _copyStudentId.Click += (_, _) =>
+        {
+            if (_busy || _original is null || string.IsNullOrWhiteSpace(_original.StudentNo)) return;
+            try { Clipboard.SetText(_original.StudentNo); CatalogActionFeedback.Notify(this, "Student ID copied to clipboard."); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); ThemedMessageDialog.ShowAlert(FindForm(), "Copy Student ID", "Unable to copy the Student ID. Please try again.", danger: true); }
+        };
         _contactCard.AddFields(_viewBirthDate, _viewGender);
         foreach (var (key, field) in _fields)
         {
@@ -390,6 +407,15 @@ public sealed class StudentDetailsPage : ThemedUserControl
                     if (_viewInputs.TryGetValue(key, out var view))
                     {
                         view.Bounds = field.Control.Bounds;
+                        if (key == "StudentNo" && _original is not null)
+                        {
+                            int buttonWidth = fw >= 240 ? 92 : 40;
+                            int valueWidth = Math.Max(1, fw - buttonWidth - 6);
+                            view.Width = valueWidth;
+                            _copyStudentId.Text = buttonWidth == 40 ? "" : "Copy ID";
+                            _copyStudentId.SetBounds(view.Right + 6, view.Top, buttonWidth, 40);
+                            _copyStudentId.BringToFront();
+                        }
                         if (!_editing || key == "StudentNo" || key == "Municipality" || key == "CityProvince") view.BringToFront();
                     }
                     top += compactAddress ? 60 : step;
@@ -518,6 +544,7 @@ public sealed class StudentDetailsPage : ThemedUserControl
     private void SetEditing(bool editing)
     {
         _editing = editing;
+        _copyStudentId.Visible = _original is not null;
 
         // EXACTLY like Book View: the original editor control is hidden and
         // a non-focusable themed value label occupies its place. Never set
@@ -886,6 +913,8 @@ public sealed class StudentDetailsPage : ThemedUserControl
         var c = Theme.Colors;
         _layout.BackColor = c.Background;
         _detailsHeader.ApplyTheme();
+        _copyStudentId.Font = Theme.BodyStrong;
+        SemanticActionStyle.Apply(_copyStudentId, SemanticAction.Neutral);
         _surface.BackColor = c.Background;
         _actionFooter.BackColor = c.Background;
         foreach (var section in new[] { _studentHeading, _addressHeading, _contactHeading })

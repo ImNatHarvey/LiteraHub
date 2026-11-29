@@ -19,6 +19,8 @@ internal sealed class LoanEditorPage : ThemedUserControl
     private Func<bool>? _canSubmit;
     private readonly bool _isBorrow;
     private readonly bool _isDetails;
+    private readonly bool _isCopyDetails;
+    private readonly bool _isCopyInspection;
     private readonly bool _isReturn;
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -28,6 +30,8 @@ internal sealed class LoanEditorPage : ThemedUserControl
     {
         _isBorrow = title is "Borrow Book" or "Select Physical Copy";
         _isDetails = title == "Loan Details";
+        _isCopyDetails = title == "Copy Details";
+        _isCopyInspection = title is "Inspect Copy" or "Add Copy";
         _isReturn = title == "Return Book";
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(16) };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -71,14 +75,14 @@ internal sealed class LoanEditorPage : ThemedUserControl
         student.ChoiceChanged += (_, _) => UpdateSummary(); book.ChoiceChanged += (_, _) => UpdateSummary(); UpdateSummary();
         AddSection("Loan Information", IconChar.Book, panel, 270); return input;
     }
-    public void AddCard(string heading, IconChar icon, IEnumerable<(string Label, string Value)> fields)
+    public void AddCard(string heading, IconChar icon, IEnumerable<(string Label, string Value)> fields, Action? copyIdAction = null)
     {
         var panel = new TableLayoutPanel { ColumnCount = 1, Dock = DockStyle.None, Margin = Padding.Empty };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); int row = 0;
         foreach (var field in fields)
         {
-            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, _isDetails ? 21 : 25)); panel.Controls.Add(new Label { Text = field.Label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, row++);
-            int height = field.Label.Contains("Remarks") ? (_isDetails ? 58 : 70) : (_isDetails ? 34 : 40);
+            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, (_isDetails || _isCopyDetails) ? 21 : 25)); panel.Controls.Add(new Label { Text = field.Label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, row++);
+            int height = _isCopyDetails ? (field.Label == "Recorded Defects" ? 46 : 40) : field.Label.Contains("Remarks") ? (_isDetails ? 58 : 70) : (_isDetails ? 34 : 40);
             panel.RowStyles.Add(new RowStyle(SizeType.Absolute, height + 6));
             if (field.Label.Contains("Remarks") || field.Label.Contains("Defects"))
             {
@@ -87,11 +91,25 @@ internal sealed class LoanEditorPage : ThemedUserControl
             }
             else
             {
-                var value = new Label { Text = field.Value, Dock = DockStyle.Fill, Padding = new Padding(12, 7, 12, 7), Margin = new Padding(0, 0, 0, 6), AutoEllipsis = true, Tag = "value" };
+                var value = new Label { Text = field.Value, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12, 3, 12, 3), Margin = new Padding(0, 0, 0, 6), AutoEllipsis = true, UseMnemonic = false, TabStop = false, Tag = "value" };
                 value.Paint += (_, e) => { using var pen = new Pen(Theme.Colors.Border); e.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, value.Width - 1), Math.Max(0, value.Height - 1)); };
-                panel.Controls.Add(value, 0, row++);
+                if (_isCopyDetails && field.Label == "Copy ID" && copyIdAction is not null)
+                {
+                    var idRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+                    idRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                    idRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+                    idRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                    value.Margin = new Padding(0, 0, 6, 6);
+                    var copyButton = new CenteredIconButton { Text = "Copy ID", AccessibleName = "Copy physical Copy ID", TextOnly = false, IconChar = IconChar.Copy, IconSize = 16, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 6) };
+                    SemanticActionStyle.Apply(copyButton, SemanticAction.Neutral);
+                    copyButton.Click += (_, _) => copyIdAction();
+                    idRow.Controls.Add(value, 0, 0); idRow.Controls.Add(copyButton, 1, 0);
+                    panel.Controls.Add(idRow, 0, row++);
+                }
+                else panel.Controls.Add(value, 0, row++);
             }
         }
+        panel.RowCount = row;
         AddSection(heading, icon, panel, panel.RowStyles.Cast<RowStyle>().Sum(s => (int)s.Height));
     }
     public LoanPicker AddPicker(string heading, IconChar icon, IEnumerable<(int Id, string Text)> options)
@@ -154,9 +172,14 @@ internal sealed class LoanEditorPage : ThemedUserControl
         var input = new ThemedTextField { Multiline = true, MaxLength = 500 };
         AddSection("Remarks (Optional)", IconChar.Book, input, 80); return input;
     }
-    private void AddSection(string heading, IconChar icon, Control content, int height)
+    internal void AddSection(string heading, IconChar icon, Control content, int height)
     {
-        var card = new ThemedSectionCard(new Label { Text = heading }, icon); card.AddFields(content); _cards.Add((card, content, height)); _body.Controls.Add(card); Arrange(); ApplyTheme();
+        // This page owns the card layout. Dock.Fill on the direct child would cover
+        // the section heading and border (notably the Copy History grid).
+        content.Dock = DockStyle.None;
+        content.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        var card = new ThemedSectionCard(new Label { Text = heading, UseMnemonic = false }, icon);
+        card.AddFields(content); _cards.Add((card, content, height)); _body.Controls.Add(card); Arrange(); ApplyTheme();
     }
     private void Arrange()
     {
@@ -176,7 +199,7 @@ internal sealed class LoanEditorPage : ThemedUserControl
                 {
                     var row = _cards.Skip(i).Take(cols).ToArray();
                     int rowHeight = row.Max(item => item.Height + 64);
-                    if ((_isBorrow || _isDetails || _isReturn) && cols == 3) rowHeight = Math.Max(rowHeight, viewport);
+                    if (((_isBorrow || _isDetails || _isReturn) && cols == 3) || ((_isCopyDetails || _isCopyInspection) && cols == 2)) rowHeight = Math.Max(rowHeight, viewport);
                     else if (_isBorrow && cols == 2 && i == 0) rowHeight = Math.Max(rowHeight, viewport - 180);
                     for (int j = 0; j < row.Length; j++)
                     {
@@ -184,7 +207,7 @@ internal sealed class LoanEditorPage : ThemedUserControl
                         if ((_isBorrow || _isDetails || _isReturn) && cols == 2 && row.Length == 1) w = width;
                         item.Card.SetBounds(j * (cardWidth + gap), y, w, rowHeight);
                         int top = item.Card.ArrangeHeading(w, 16);
-                        bool expandContent = _isBorrow || (_isReturn && item.Content is LoanPicker or ThemedTextField or TableLayoutPanel);
+                        bool expandContent = _isBorrow || _isCopyInspection || (_isCopyDetails && i + j == 1) || (_isReturn && item.Content is LoanPicker or ThemedTextField or TableLayoutPanel);
                         item.Content.SetBounds(16, top, Math.Max(1, w - 32), expandContent ? Math.Max(item.Height, rowHeight - top - 16) : item.Height);
                     }
                     y += rowHeight + gap;
@@ -204,6 +227,7 @@ internal sealed class LoanEditorPage : ThemedUserControl
         void Style(Control control)
         {
             if (control is ThemedUserControl) return;
+            if (control is CenteredIconButton button) { button.Font = Theme.BodyStrong; SemanticActionStyle.Apply(button, SemanticAction.Neutral); return; }
             control.ForeColor = c.Text; control.BackColor = control is TextBox || Equals(control.Tag, "value") ? c.SurfaceAlt : c.Surface; control.Font = Equals(control.Tag, "value") ? Theme.BodyStrong : Theme.Body;
             foreach (Control child in control.Controls) Style(child);
         }

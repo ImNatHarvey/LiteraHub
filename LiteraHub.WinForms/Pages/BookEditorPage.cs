@@ -22,6 +22,10 @@ namespace LiteraHub.WinForms.Pages;
 public sealed class BookEditorPage : ThemedUserControl
 {
     private readonly Book? _existing;
+    private readonly CenteredIconButton _manageCopies = new() { Text = "Manage Copies", IconChar = IconChar.Book, IconSize = 16, TextOnly = false, Visible = false };
+    private bool _canOpenCopies;
+    public event EventHandler? ManageCopiesRequested;
+    internal void EnableCopyManagement() { _canOpenCopies = true; RefreshEditorMode(); }
 
     private readonly TableLayoutPanel _layout = new()
     {
@@ -764,7 +768,7 @@ public sealed class BookEditorPage : ThemedUserControl
         _inventoryCard = new ThemedSectionCard(_inventorySection, IconChar.BookOpen);
         _bookCard.AddFields(_coverLabel, _cover, _isbnLabel, _isbn, _lookup, _titleLabel, _title);
         _classificationCard.AddFields(_categoryLabel, _category, _conditionLabel, _condition, _authorsLabel, _authors);
-        _inventoryCard.AddFields(_totalLabel, _total, _availableLabel, _available, _descriptionLabel, _bookDescription);
+        _inventoryCard.AddFields(_totalLabel, _total, _availableLabel, _available, _manageCopies, _descriptionLabel, _bookDescription);
         _content.Controls.AddRange(new Control[] { _bookCard, _classificationCard, _inventoryCard });
         _actionFooter.Controls.AddRange(new Control[]
         {
@@ -789,6 +793,7 @@ public sealed class BookEditorPage : ThemedUserControl
 
     private void WireEvents()
     {
+        _manageCopies.Click += (_, _) => { if (!_saving && !_editing && _existing is not null && _canOpenCopies) ManageCopiesRequested?.Invoke(this, EventArgs.Empty); };
         _detailsHeader.BackRequested += (_, _) =>
         {
             if (_saving) return;
@@ -1044,6 +1049,7 @@ public sealed class BookEditorPage : ThemedUserControl
             Field(_totalLabel, _total, pad, ref c, w, 40, labelGap, fieldGap);
             Field(_availableLabel, _available, pad, ref c, w, 40, labelGap, fieldGap);
         }
+        if (_canOpenCopies && _existing is not null && !_editing) { _manageCopies.SetBounds(pad, c, w, 40); c += 40 + fieldGap; }
         int descriptionHeight = Math.Max(110, viewport - c - pad - 35);
         if (layout.Columns < 3) descriptionHeight = Math.Clamp(descriptionHeight, 110, 280);
         if (_existing is not null && !_editing)
@@ -1118,7 +1124,7 @@ public sealed class BookEditorPage : ThemedUserControl
         _viewValues["Category"].Text = _existing.CategoryName;
         _viewValues["Condition"].Text = _existing.StatusName;
         _viewValues["Total"].Text = _existing.TotalCopies.ToString();
-        _viewValues["Available"].Text = _existing.AvailableCopies.ToString();
+        _viewValues["Available"].Text = _existing.LendableCopies.ToString();
     }
 
     private int ViewAuthorHeight(int width)
@@ -1157,6 +1163,7 @@ public sealed class BookEditorPage : ThemedUserControl
 
     private void RefreshEditorMode()
     {
+        _manageCopies.Visible = _canOpenCopies && _existing is not null && !_editing;
         _detailsHeader.HeadingText = _existing is null ? "Add Book" : _editing ? "Edit Book" : "View Book";
         _detailsHeader.SubtitleText = _existing is null ? "Create a new book record." :
             (_editing ? "Editing: " : "Viewing: ") + _existing.Title;
@@ -1451,6 +1458,8 @@ public sealed class BookEditorPage : ThemedUserControl
         base.ApplyTheme();
 
         var c = Theme.Colors;
+        _manageCopies.Font = Theme.BodyStrong;
+        SemanticActionStyle.Apply(_manageCopies, SemanticAction.Accent);
 
         BackColor = c.Background;
         ForeColor = c.Text;

@@ -9,6 +9,7 @@ using System.Windows.Forms;
 using LiteraHub.Core.Interfaces;
 using LiteraHub.Core.Models;
 using LiteraHub.Core.Security;
+using LiteraHub.Data.Repositories;
 using LiteraHub.WinForms.Controls;
 using LiteraHub.WinForms.Forms;
 using LiteraHub.WinForms.Theming;
@@ -179,6 +180,11 @@ public sealed class BooksPage : ThemedUserControl
 
     private List<Book> _allBooks = new();
     private BookEditorPage? _editor;
+    private CopyInventoryPage? _copyPage;
+    private readonly CopyInventoryRepository? _copyInventory;
+    [System.ComponentModel.Browsable(false)]
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool InventoryOperationInProgress => _copyPage?.IsBusy == true;
 
     private int _page = 1;
     private int _pageSize = 10;
@@ -207,8 +213,9 @@ public sealed class BooksPage : ThemedUserControl
         ICategoryService categories,
         IAuthorCreationService authors,
         IBookMetadataService metadata,
-        IPermissionService permissions)
+        IPermissionService permissions, CopyInventoryRepository? copyInventory = null)
     {
+        _copyInventory = copyInventory;
         _books = books ??
             throw new ArgumentNullException(nameof(books));
 
@@ -714,10 +721,11 @@ public sealed class BooksPage : ThemedUserControl
         await LoadBooksAsync();
     }
 
-    private async Task OpenEditorAsync(Book? selected = null)
+    private async Task OpenEditorAsync(Book? selected = null, bool returningFromCopies = false)
     {
         if (!CanManage || (selected is null && !_permissions.Can(RolePermission.BooksAdd)) ||
-            _editor is not null ||
+            (_editor is not null && !returningFromCopies) ||
+            (returningFromCopies && (_editor is null || _copyPage is null || selected is null)) ||
             _openingEditor ||
             _loadingData)
             return;
@@ -735,10 +743,20 @@ public sealed class BooksPage : ThemedUserControl
                 existing = await _books.GetByIdAsync(
                     selected.BookId);
 
+                if (IsDisposed || Disposing) return;
                 if (existing is null)
                 {
                     ThemedMessageDialog.ShowAlert(FindForm(), "LiteraHub", "This book no longer exists.");
 
+                    // A concurrently deleted title cannot be reopened. Only in this
+                    // exceptional case return to the catalog.
+                    if (returningFromCopies)
+                    {
+                        var copies = _copyPage;
+                        _copyPage = null;
+                        if (copies is not null) { _host.Controls.Remove(copies); copies.Dispose(); }
+                        HandleBackRequested(_editor, EventArgs.Empty);
+                    }
                     await LoadBooksAsync();
                     return;
                 }
@@ -746,6 +764,14 @@ public sealed class BooksPage : ThemedUserControl
 
             if (IsDisposed || Disposing)
                 return;
+
+            if (returningFromCopies)
+            {
+                // Refresh the hidden catalog before swapping views, so its counts are
+                // ready when the user later returns to Books. Never reveal it here.
+                await LoadBooksAsync();
+                if (IsDisposed || Disposing) return;
+            }
 
             var editor = new BookEditorPage(existing);
             editor.Dock = DockStyle.Fill;
@@ -757,6 +783,11 @@ public sealed class BooksPage : ThemedUserControl
                 _authors,
                 _permissions.Can(RolePermission.AuthorsAdd), _permissions);
 
+            if (existing is not null && _copyInventory is not null)
+            {
+                editor.ManageCopiesRequested += (_, _) => OpenCopies(existing);
+                editor.EnableCopyManagement();
+            }
             editor.BackRequested += HandleBackRequested;
             editor.Saved += async (_, _) =>
             {
@@ -764,10 +795,27 @@ public sealed class BooksPage : ThemedUserControl
                 await LoadBooksAsync();
             };
 
-            _editor = editor;
-            _layout.Visible = false;
-            _host.Controls.Add(editor);
-            editor.BringToFront();
+            var previousEditor = returningFromCopies ? _editor : null;
+            var previousCopies = returningFromCopies ? _copyPage : null;
+            _host.SuspendLayout();
+            try
+            {
+                _layout.Visible = false;
+                _host.Controls.Add(editor);
+                _editor = editor;
+                editor.BringToFront();
+                if (previousCopies is not null)
+                {
+                    _copyPage = null;
+                    _host.Controls.Remove(previousCopies); previousCopies.Dispose();
+                }
+                if (previousEditor is not null)
+                {
+                    previousEditor.BackRequested -= HandleBackRequested;
+                    _host.Controls.Remove(previousEditor); previousEditor.Dispose();
+                }
+            }
+            finally { _host.ResumeLayout(true); }
         }
         catch (Exception ex)
         {
@@ -784,6 +832,23 @@ public sealed class BooksPage : ThemedUserControl
             if (!IsDisposed && !Disposing)
                 _addButton.Enabled = _permissions.Can(RolePermission.BooksAdd);
         }
+    }
+
+    private void OpenCopies(Book book)
+    {
+        if (_copyPage is not null || _editor is null || _copyInventory is null || !CanManage || _openingEditor) return;
+        var page = new CopyInventoryPage(book, _copyInventory, _books, _permissions) { Dock = DockStyle.Fill };
+        _copyPage = page;
+        page.BackRequested += async (_, _) =>
+        {
+            if (page.IsBusy || IsDisposed || _openingEditor || !ReferenceEquals(_copyPage, page)) return;
+            page.SetNavigationBusy(true);
+            try { await OpenEditorAsync(book, returningFromCopies: true); }
+            finally { if (!page.IsDisposed) page.SetNavigationBusy(false); }
+        };
+        _host.SuspendLayout();
+        try { _host.Controls.Add(page); page.BringToFront(); _editor.Visible = false; }
+        finally { _host.ResumeLayout(true); }
     }
 
     private void HandleBackRequested(

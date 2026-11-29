@@ -30,6 +30,21 @@ public sealed class StudentAccountsPage : ThemedUserControl
     private readonly ThemedSectionCard _accountCard = new(new Label { Text = "Account Information" }, IconChar.User);
     private readonly ThemedSectionCard _historyCard = new(new Label { Text = "Registration History" }, IconChar.Clock);
     private readonly List<(ThemedSectionCard Card, Label Caption, Label Value)> _fields = new();
+    private readonly ScrollHost _historyScroll = new() { Margin = Padding.Empty };
+    private readonly Panel _historyBody = new() { Height = 1, Margin = Padding.Empty };
+    private int _historyColumns = 1;
+    private bool _arrangingHistory;
+    private const int DetailFieldStep = 67;
+    private readonly CenteredIconButton _copyStudentId = new()
+    {
+        Text = "Copy ID",
+        AccessibleName = "Copy Student ID",
+        IconChar = IconChar.Copy,
+        IconSize = 16,
+        TextOnly = false,
+        Visible = false,
+        Cursor = Cursors.Hand
+    };
     private readonly ThemedFilterDropdown _reason = new(new[] { "Identity Not Verified", "Not Eligible" });
     private readonly Label _reasonLabel = new() { Text = "Rejection Reason" };
     private StudentAccountRow? _detailAccount;
@@ -87,6 +102,18 @@ public sealed class StudentAccountsPage : ThemedUserControl
         _detailBody.Controls.AddRange(new Control[] { _identityCard, _accountCard, _historyCard });
         _scroll.SetContent(_detailBody); _detailBody.Resize += (_, _) => ArrangeDetail();
         _accountCard.AddFields(_reasonLabel, _reason);
+        _identityCard.AddFields(_copyStudentId);
+        _refreshTip.SetToolTip(_copyStudentId, "Copy Student ID");
+        _copyStudentId.Click += (_, _) =>
+        {
+            if (!CanManage || !HasStudentId || _detailAccount is null) return;
+            try { Clipboard.SetText(_detailAccount.StudentNo); CatalogActionFeedback.Notify(this, "Student ID copied to clipboard."); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); ThemedMessageDialog.ShowAlert(FindForm(), "Copy Student ID", "Unable to copy the Student ID. Please try again.", true); }
+        };
+        _historyCard.AddFields(_historyScroll);
+        _historyScroll.UseSurfaceBackground();
+        _historyScroll.SetContent(_historyBody);
+        _historyBody.Resize += (_, _) => ArrangeHistoryFields();
         _footer.Controls.AddRange(new Control[] { _provision, _reject, _active, _reset, _unlock, _cancel });
         _active.Paint += (_, e) => IconButtonContent.DrawAction(e, _active, 1, _detailAccount?.AccountActive == true ? "Disable Account" : "Enable Account", _detailAccount?.AccountActive == false);
         _cancel.Click += (_, _) => CloseDetail(); Controls.Add(_details);
@@ -261,12 +288,15 @@ public sealed class StudentAccountsPage : ThemedUserControl
         RefreshActions();
     }
     private StudentAccountRow? SelectedAccount => _detailOpen ? _detailAccount : null;
+    private bool HasStudentId => _detailAccount is { } account && !string.IsNullOrWhiteSpace(account.StudentNo) && account.StudentNo != "—";
     private StudentAccountRow? ProvisionTarget => SelectedAccount;
     private int? SelectedPending => SelectedAccount is { StudentId: > 0, StudentActive: true, UserId: null } account ? account.PendingRegistrationId : null;
     private bool CanManage => !_busy && _loaded && _permissions.Can(RolePermission.StudentsManageAccounts);
     private void RefreshActions()
     {
         bool enabled = CanManage;
+        _copyStudentId.Visible = _detailOpen && HasStudentId;
+        _copyStudentId.Enabled = enabled && HasStudentId;
         _header.BackEnabled = !_busy; _back.Enabled = !_busy; _cancel.Enabled = !_busy; _refresh.Enabled = !_busy;
         _search.Enabled = _grid.Enabled = _sort.Enabled = _filter.Enabled = _pageSize.Enabled = enabled;
         if (!enabled) _prev.Enabled = _next.Enabled = false;
@@ -331,11 +361,11 @@ public sealed class StudentAccountsPage : ThemedUserControl
     {
         if (!CanManage || _detailOpen || row is not StudentAccountRow account) return;
         _detailAccount = account; _detailOpen = true;
-        foreach (var field in _fields) { field.Card.Controls.Remove(field.Caption); field.Card.Controls.Remove(field.Value); field.Caption.Dispose(); field.Value.Dispose(); }
+        foreach (var field in _fields) { field.Caption.Dispose(); field.Value.Dispose(); }
         _fields.Clear();
         _header.HeadingText = account.StudentId < 0 ? "Registration History Details" : "Student Account Details";
         _header.SubtitleText = account.StudentId < 0 ? "Historical request without a current student record. Read-only." : "Review the linked student, account status and registration history.";
-        AddDetail(_identityCard, "Account ID", account.UserId?.ToString()); AddDetail(_identityCard, "Student ID", account.StudentNo);
+        AddDetail(_identityCard, "Student ID", account.StudentNo); AddDetail(_identityCard, "Account ID", account.UserId?.ToString());
         AddDetail(_identityCard, "Full Name", account.StudentId < 0 ? "Not Available" : account.FullName); AddDetail(_identityCard, "Student Record", account.StudentId < 0 ? "Not Available" : account.StudentActive ? "Active" : "Archived");
         AddDetail(_accountCard, "Username", account.UserId.HasValue && account.MustChangePassword &&
             string.Equals(account.Username, account.StudentNo, StringComparison.OrdinalIgnoreCase) ? "Set on First Sign In" : account.Username);
@@ -365,6 +395,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
         RefreshActions(); ApplyTheme(); ArrangeDetail();
         _scroll.RefreshMetrics();
         _scroll.ScrollByPixels(-_detailBody.Height);
+        _historyScroll.ScrollByPixels(-_historyBody.Height);
         if (IsHandleCreated)
             BeginInvoke((MethodInvoker)(() => {
                 if (IsDisposed || Disposing || !_detailOpen) return;
@@ -376,7 +407,10 @@ public sealed class StudentAccountsPage : ThemedUserControl
         var label = new Label { Text = caption, AutoSize = false, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft };
         var value = new Label { Text = string.IsNullOrWhiteSpace(text) ? "—" : text, AutoSize = false, UseMnemonic = false, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12, 3, 12, 3), TabStop = false };
         value.Paint += (_, e) => { using var pen = new Pen(Theme.Colors.Border); e.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, value.Width - 1), Math.Max(0, value.Height - 1)); };
-        card.AddFields(label, value); _fields.Add((card, label, value));
+        if (card == _historyCard) _historyBody.Controls.AddRange(new Control[] { label, value });
+        else card.AddFields(label, value);
+        _fields.Add((card, label, value));
+        _refreshTip.SetToolTip(value, value.Text);
     }
     private void ArrangeDetail()
     {
@@ -385,34 +419,105 @@ public sealed class StudentAccountsPage : ThemedUserControl
         try
         {
             int w = _detailBody.ClientSize.Width, gap = Space.M;
-            bool two = w >= 580;
-            int first = two ? (w - gap) / 2 : w;
-            int second = two ? w - gap - first : w;
-            int identityHeight = ArrangeCard(_identityCard, first, 1);
-            int accountHeight = ArrangeCard(_accountCard, second, 1);
-            int historyY = two ? Math.Max(identityHeight, accountHeight) + gap : identityHeight + gap + accountHeight + gap;
-            _identityCard.SetBounds(0, 0, first, identityHeight);
-            _accountCard.SetBounds(two ? first + gap : 0, two ? 0 : identityHeight + gap, second, accountHeight);
-            int historyHeight = ArrangeCard(_historyCard, w, w >= 680 ? 2 : 1);
-            _historyCard.SetBounds(0, historyY, w, historyHeight);
-            _detailBody.Height = historyY + historyHeight + 2;
+            int viewportHeight = Math.Max(0, _scroll.ClientSize.Height);
+            if (w >= 870)
+            {
+                int first = (w - 2 * gap) / 3, second = first;
+                int third = w - first - second - 2 * gap;
+                int identityHeight = ArrangeCard(_identityCard, first, 1);
+                int accountHeight = ArrangeCard(_accountCard, second, 1);
+                int height = Math.Max(viewportHeight, Math.Max(identityHeight, accountHeight));
+                _identityCard.SetBounds(0, 0, first, height);
+                _accountCard.SetBounds(first + gap, 0, second, height);
+                PlaceHistoryCard(first + second + 2 * gap, 0, third, height, 1);
+                _detailBody.Height = height;
+            }
+            else
+            {
+                bool two = w >= 580;
+                int first = two ? (w - gap) / 2 : w;
+                int second = two ? w - gap - first : w;
+                int identityHeight = ArrangeCard(_identityCard, first, 1);
+                int accountHeight = ArrangeCard(_accountCard, second, 1);
+                int historyY = two ? Math.Max(identityHeight, accountHeight) + gap : identityHeight + gap + accountHeight + gap;
+                _identityCard.SetBounds(0, 0, first, identityHeight);
+                _accountCard.SetBounds(two ? first + gap : 0, two ? 0 : identityHeight + gap, second, accountHeight);
+                int historyCols = w >= 680 ? 2 : 1;
+                int historyFields = _fields.Count(x => x.Card == _historyCard);
+                int historyHeight = Math.Clamp(64 + (historyFields + historyCols - 1) / historyCols * DetailFieldStep, 140, 420);
+                PlaceHistoryCard(0, historyY, w, historyHeight, historyCols);
+                _detailBody.Height = historyY + historyHeight;
+            }
             _footer.ArrangeActions();
         }
         finally { _arranging = false; }
         _scroll.RefreshMetrics();
     }
+
     private int ArrangeCard(ThemedSectionCard card, int width, int cols)
     {
         int pad = Space.L, gap = Space.M, y = card.ArrangeHeading(width, pad), i = 0;
         int fieldWidth = Math.Max(1, (width - 2 * pad - (cols - 1) * gap) / cols);
         foreach (var field in _fields.Where(x => x.Card == card))
         {
-            int x = pad + i % cols * (fieldWidth + gap), top = y + i / cols * 74;
-            field.Caption.SetBounds(x, top, fieldWidth, 22); field.Value.SetBounds(x, top + 24, fieldWidth, 40); i++;
+            int x = pad + i % cols * (fieldWidth + gap), top = y + i / cols * DetailFieldStep;
+            field.Caption.SetBounds(x, top, fieldWidth, 22);
+            if (card == _identityCard && field.Caption.Text == "Student ID" && HasStudentId)
+            {
+                int buttonWidth = fieldWidth >= 240 ? 92 : 40;
+                int valueWidth = Math.Max(1, fieldWidth - buttonWidth - 6);
+                field.Value.SetBounds(x, top + 24, valueWidth, 40);
+                _copyStudentId.Text = buttonWidth == 40 ? "" : "Copy ID";
+                _copyStudentId.SetBounds(field.Value.Right + 6, top + 24, buttonWidth, 40);
+                _copyStudentId.BringToFront();
+            }
+            else field.Value.SetBounds(x, top + 24, fieldWidth, 40);
+            i++;
         }
-        y += (i + cols - 1) / cols * 74;
-        if (card == _accountCard && _reason.Visible) { _reasonLabel.SetBounds(pad, y, fieldWidth, 22); _reason.SetBounds(pad, y + 24, fieldWidth, 40); y += 74; }
+        y += (i + cols - 1) / cols * DetailFieldStep;
+        if (card == _accountCard && _reason.Visible)
+        {
+            _reasonLabel.SetBounds(pad, y, fieldWidth, 22);
+            _reason.SetBounds(pad, y + 24, fieldWidth, 40); y += DetailFieldStep;
+        }
         return y + pad;
+    }
+
+    private void PlaceHistoryCard(int x, int y, int width, int height, int columns)
+    {
+        int pad = Space.L;
+        _historyCard.SetBounds(x, y, width, height);
+        int top = _historyCard.ArrangeHeading(width, pad);
+        _historyColumns = columns;
+        _historyScroll.SetBounds(pad, top, Math.Max(1, width - 2 * pad), Math.Max(1, height - top - pad));
+        ArrangeHistoryFields();
+    }
+
+    // Long registration histories scroll inside their own card; the surrounding
+    // Student and Account cards keep their normal 40px fields and stable footer.
+    private void ArrangeHistoryFields()
+    {
+        if (_arrangingHistory || _historyBody.ClientSize.Width < 1) return;
+        _arrangingHistory = true;
+        try
+        {
+            for (int pass = 0; pass < 3; pass++)
+            {
+                int width = _historyBody.ClientSize.Width, cols = _historyColumns, gap = Space.M;
+                int fieldWidth = Math.Max(1, (width - (cols - 1) * gap) / cols), i = 0;
+                foreach (var field in _fields.Where(x => x.Card == _historyCard))
+                {
+                    int x = i % cols * (fieldWidth + gap), top = i / cols * DetailFieldStep;
+                    field.Caption.SetBounds(x, top, fieldWidth, 22);
+                    field.Value.SetBounds(x, top + 24, fieldWidth, 40);
+                    i++;
+                }
+                _historyBody.Height = Math.Max(1, (i + cols - 1) / cols * DetailFieldStep);
+                _historyScroll.RefreshMetrics();
+                if (_historyBody.ClientSize.Width == width) break;
+            }
+        }
+        finally { _arrangingHistory = false; }
     }
     private void CloseDetail()
     {
@@ -483,6 +588,9 @@ public sealed class StudentAccountsPage : ThemedUserControl
         foreach (var p in new Control[] { _layout, _toolbar, _paging, _pagination, _details, _detailBody, _titleHost }) p.BackColor = c.Background;
         _title.Font = _compactToolbar == true ? Theme.BodyStrong : Theme.Title; _title.ForeColor = c.Text;
         _rowsLabel.Font = Theme.Caption; _rowsLabel.ForeColor = c.TextMuted;
+        _historyBody.BackColor = c.Surface;
+        _copyStudentId.Font = Theme.BodyStrong;
+        SemanticActionStyle.Apply(_copyStudentId, SemanticAction.Neutral);
         _reasonLabel.Font = Theme.Body; _reasonLabel.ForeColor = c.Text; _reasonLabel.BackColor = c.Surface;
         foreach (var field in _fields)
         {
