@@ -10,17 +10,20 @@ internal sealed class LoanEditorPage : ThemedUserControl
     private readonly DetailsPageHeader _header = new();
     private readonly DetailsActionFooter _footer = new() { UseStudentSizing = true };
     private readonly Button _cancel = new CenteredIconButton { TextOnly = true, Text = "Cancel" }, _action = new CenteredIconButton { TextOnly = true }, _unused1 = new() { Visible = false }, _unused2 = new() { Visible = false };
-    private readonly ScrollHost _scroll = new() { Dock = DockStyle.Fill };
-    private readonly Panel _body = new();
+    private readonly ScrollHost _scroll = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly Panel _body = new() { Height = 1, Margin = Padding.Empty };
     private readonly List<(ThemedSectionCard Card, Control Content, int Height)> _cards = new();
     private Func<Task>? _actionHandler;
-    private bool _arranging;
+    private bool _arranging, _busy;
+    private Func<bool>? _canSubmit;
+    private bool _isBorrow;
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Func<Func<Task>, Task>? Execute { get; set; }
     public event EventHandler? BackRequested;
     public LoanEditorPage(string title, string subtitle)
     {
+        _isBorrow = title == "Borrow Book";
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(16) };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 98)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
@@ -34,8 +37,35 @@ internal sealed class LoanEditorPage : ThemedUserControl
         _action.Click += async (_, _) => { if (_actionHandler is not null && Execute is not null) await Execute(_actionHandler); };
         ApplyTheme();
     }
-    public void SetAction(string text, Func<Task> action) { _action.Text = text; _actionHandler = action; _action.Visible = true; _footer.ArrangeActions(); ApplyTheme(); }
-    public void SetBusy(bool busy) { _header.BackEnabled = !busy; _action.Enabled = _cancel.Enabled = !busy; _body.Enabled = !busy; }
+    public void SetAction(string text, Func<Task> action) { if (_action is CenteredIconButton icon) { icon.TextOnly = false; icon.IconChar = IconChar.Book; icon.IconSize = 16; } _action.Text = text; _actionHandler = action; _action.Visible = true; _footer.ArrangeActions(); ApplyTheme(); }
+    public void SetBusy(bool busy) { _busy = busy; _header.BackEnabled = !busy; _cancel.Enabled = !busy; _body.Enabled = !busy; UpdateAction(); }
+    private void UpdateAction() => _action.Enabled = !_busy && (_canSubmit?.Invoke() ?? true);
+    public void RequireSelection(Func<bool> canSubmit, params LoanPicker[] pickers)
+    {
+        _canSubmit = canSubmit;
+        foreach (var picker in pickers) picker.ChoiceChanged += (_, _) => UpdateAction();
+        UpdateAction();
+    }
+    public ThemedTextField AddLoanSummary(LoanPicker student, LoanPicker book)
+    {
+        var panel = new TableLayoutPanel { ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        foreach (int h in new[] { 24, 60, 24, 60 }) panel.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var selectedStudent = new Label { Dock = DockStyle.Fill, Tag = "value", Padding = new Padding(8), AutoEllipsis = true };
+        var selectedBook = new Label { Dock = DockStyle.Fill, Tag = "value", Padding = new Padding(8), AutoEllipsis = true };
+        panel.Controls.Add(new Label { Text = "Selected Student", Dock = DockStyle.Fill }, 0, 0);
+        panel.Controls.Add(selectedStudent, 0, 1);
+        panel.Controls.Add(new Label { Text = "Selected Book", Dock = DockStyle.Fill }, 0, 2);
+        panel.Controls.Add(selectedBook, 0, 3);
+        var remarksPanel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        var input = new ThemedTextField { Multiline = true, MaxLength = 500, Dock = DockStyle.Fill };
+        remarksPanel.Controls.Add(input); remarksPanel.Controls.Add(new Label { Text = "Remarks (Optional)", Dock = DockStyle.Top, Height = 26 });
+        panel.Controls.Add(remarksPanel, 0, 4);
+        void UpdateSummary() { selectedStudent.Text = student.SelectedText ?? "Not selected"; selectedBook.Text = book.SelectedText ?? "Not selected"; }
+        student.ChoiceChanged += (_, _) => UpdateSummary(); book.ChoiceChanged += (_, _) => UpdateSummary(); UpdateSummary();
+        AddSection("Loan Information", IconChar.Book, panel, 270); return input;
+    }
     public void AddCard(string heading, IconChar icon, IEnumerable<(string Label, string Value)> fields)
     {
         var panel = new TableLayoutPanel { ColumnCount = 1, Dock = DockStyle.None, Margin = Padding.Empty };
@@ -69,19 +99,35 @@ internal sealed class LoanEditorPage : ThemedUserControl
         if (_arranging || IsDisposed) return; _arranging = true;
         try
         {
-            int width = Math.Max(1, _body.ClientSize.Width); int cols = width >= 700 ? 2 : 1; int gap = 12; int cardWidth = Math.Max(1, (width - (cols - 1) * gap) / cols);
-            int y = 0;
-            for (int i = 0; i < _cards.Count; i += cols)
+            // Refreshing the scroll host can change its viewport width. Recalculate
+            // after a scrollbar appears or disappears rather than retaining stale card widths.
+            for (int pass = 0; pass < 3; pass++)
             {
-                int rowHeight = 0;
-                for (int j = 0; j < cols && i + j < _cards.Count; j++)
+                int width = Math.Max(1, _body.ClientSize.Width);
+                int cols = _isBorrow && width >= 870 ? 3 : width >= 620 ? 2 : 1;
+                int gap = 12; int cardWidth = Math.Max(1, (width - (cols - 1) * gap) / cols);
+                int viewport = Math.Max(0, _scroll.ClientSize.Height);
+                int y = 0;
+                for (int i = 0; i < _cards.Count; i += cols)
                 {
-                    var item = _cards[i + j]; int h = item.Height + 64; item.Card.SetBounds(j * (cardWidth + gap), y, cardWidth, h); int top = item.Card.ArrangeHeading(cardWidth, 16); item.Content.SetBounds(16, top, Math.Max(1, cardWidth - 32), item.Height); rowHeight = Math.Max(rowHeight, h);
+                    var row = _cards.Skip(i).Take(cols).ToArray();
+                    int rowHeight = row.Max(item => item.Height + 64);
+                    if (_isBorrow && cols == 3) rowHeight = Math.Max(rowHeight, viewport);
+                    else if (_isBorrow && cols == 2 && i == 0) rowHeight = Math.Max(rowHeight, viewport - 180);
+                    for (int j = 0; j < row.Length; j++)
+                    {
+                        var item = row[j]; int w = j == row.Length - 1 && row.Length == cols ? width - j * (cardWidth + gap) : cardWidth;
+                        if (_isBorrow && cols == 2 && row.Length == 1) w = width;
+                        item.Card.SetBounds(j * (cardWidth + gap), y, w, rowHeight);
+                        int top = item.Card.ArrangeHeading(w, 16);
+                        item.Content.SetBounds(16, top, Math.Max(1, w - 32), _isBorrow ? Math.Max(item.Height, rowHeight - top - 16) : item.Height);
+                    }
+                    y += rowHeight + gap;
                 }
-                y += rowHeight + gap;
+                _body.Height = Math.Max(1, y - gap);
+                _scroll.RefreshMetrics();
+                if (_body.ClientSize.Width == width) break;
             }
-            _body.Height = Math.Max(1, y);
-            _scroll.RefreshMetrics();
         }
         finally { _arranging = false; }
     }
@@ -105,15 +151,67 @@ internal sealed class LoanPicker : ThemedUserControl
     private readonly Choice[] _all;
     private readonly ThemedSearchBox _search = new() { Dock = DockStyle.Top, Height = 40, Placeholder = "Search and select..." };
     private readonly ThemedDataGridView _options = new() { Dock = DockStyle.Fill, ColumnHeadersVisible = false, Margin = Padding.Empty };
-    public int? SelectedId => _options.GetSelectedItem<Choice>()?.Id;
+    private Choice? _selected;
+    public int? SelectedId => _selected?.Id;
+    public string? SelectedText => _selected?.Text;
+    public event EventHandler? ChoiceChanged;
     public LoanPicker(IEnumerable<(int Id, string Text)> options)
     {
-        _all = options.Select(x => new Choice(x.Id, x.Text)).OrderBy(x => x.Text).ToArray(); _options.Columns.Add(new DataGridViewTextBoxColumn { Name = "Choice", DataPropertyName = "Text", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill }); Controls.Add(_options); Controls.Add(_search); _search.TextChanged += (_, _) => RefreshOptions(); RefreshOptions(); ApplyTheme();
+        _all = options.Select(x => new Choice(x.Id, x.Text)).OrderBy(x => x.Text).ToArray(); _options.Columns.Add(new DataGridViewTextBoxColumn { Name = "Choice", DataPropertyName = "Text", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill }); Controls.Add(_options); Controls.Add(_search); _search.TextChanged += (_, _) => RefreshOptions();
+        _options.ReadOnlyDisplayMode = false;
+        _options.DataBindingComplete += (_, _) => { _options.ClearRowSelection(); _options.Invalidate(); };
+        // Use the actual pointer row, including the first row, not CurrentRow or
+        // a selection-change event that may be suppressed by the shared grid.
+        _options.MouseUp += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return;
+            var hit = _options.HitTest(e.X, e.Y);
+            if (hit.Type == DataGridViewHitTestType.Cell && hit.RowIndex >= 0 &&
+                _options.Rows[hit.RowIndex].DataBoundItem is Choice choice)
+                SelectChoice(choice);
+        };
+        _options.CellPainting += PaintChoice;
+        _options.KeyDown += (_, e) => { if ((e.KeyCode is Keys.Enter or Keys.Space) && _options.CurrentRow?.DataBoundItem is Choice choice) { SelectChoice(choice); e.Handled = true; e.SuppressKeyPress = true; } };
+        RefreshOptions(); ApplyTheme();
+    }
+    private void SelectChoice(Choice choice)
+    {
+        _selected = choice;
+        _options.Invalidate();
+        ChoiceChanged?.Invoke(this, EventArgs.Empty);
+    }
+    private void PaintChoice(object? sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.ColumnIndex < 0 || e.Graphics is not Graphics g ||
+            _options.Rows[e.RowIndex].DataBoundItem is not Choice choice) return;
+        var c = Theme.Colors;
+        bool chosen = _selected?.Id == choice.Id;
+        var bounds = e.CellBounds;
+        Color rowColor = e.CellStyle?.BackColor ?? c.Surface;
+        using var background = new SolidBrush(chosen ? c.AccentSoft : rowColor);
+        g.FillRectangle(background, bounds);
+        e.Paint(bounds, DataGridViewPaintParts.Border);
+        var textBounds = new Rectangle(bounds.Left + 12, bounds.Top,
+            Math.Max(1, bounds.Width - 44), bounds.Height);
+        TextRenderer.DrawText(g, choice.Text, chosen ? Theme.BodyStrong : Theme.Body,
+            textBounds, c.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        if (chosen)
+        {
+            int x = bounds.Right - 17, y = bounds.Top + bounds.Height / 2;
+            using var pen = new Pen(c.Accent, 2f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round, LineJoin = System.Drawing.Drawing2D.LineJoin.Round };
+            g.DrawLines(pen, new[] { new Point(x - 6, y), new Point(x - 2, y + 4), new Point(x + 6, y - 5) });
+        }
+        if (_options.Focused && _options.CurrentCell?.RowIndex == e.RowIndex)
+            ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(bounds, -2, -2), c.Text, chosen ? c.AccentSoft : rowColor);
+        e.Handled = true;
     }
     private void RefreshOptions()
     {
+        _selected = null;
         _options.DataSource = _all.Where(x => x.Text.Contains(_search.Text.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
         _options.ClearRowSelection();
+        ChoiceChanged?.Invoke(this, EventArgs.Empty);
     }
-    protected override void ApplyTheme() { base.ApplyTheme(); _options.ApplyTheme(); }
+    protected override void ApplyTheme() { base.ApplyTheme(); _options.ApplyTheme(); _options.Invalidate(); }
 }

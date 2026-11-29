@@ -29,7 +29,9 @@ public sealed class BorrowReturnPage : ThemedUserControl
     private readonly ThemedFilterDropdown _size = new(new[] { "10", "25", "50", "100" }) { Width = 68, Height = 32 };
     private readonly Button _issue = ButtonOf("+ Borrow Book", 160), _prev = ButtonOf("‹", 36), _next = ButtonOf("›", 36);
     private readonly System.Windows.Forms.Timer _debounce = new() { Interval = 300 };
-    private readonly ToolTip _tips = new();
+    private readonly ToolTip _tips = new() { ShowAlways = true };
+    private readonly System.Windows.Forms.Timer _hoverTimer = new() { Interval = 450 };
+    private int _hoverRow = -1, _hoverColumn = -1;
     private int _page = 1, _sortIndex, _total;
     private bool _busy, _reloadPending;
     private Control? _details;
@@ -41,7 +43,7 @@ public sealed class BorrowReturnPage : ThemedUserControl
     {
         _service = new(repository, permissions); _permissions = permissions; _students = students; _books = books;
         _list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (int h in new[] { 50, ModuleSummaryCardStrip.PreferredRowHeight, 56, 36, 0, 56 })
+        foreach (int h in new[] { 50, ModuleSummaryCardStrip.PreferredRowHeight, 56, 36, 0, 60 })
             _list.RowStyles.Add(h == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, h));
         _list.Controls.Add(_title, 0, 0); _list.Controls.Add(_summary, 0, 1);
         _summary.Add("Active Loans", IconChar.Book);
@@ -49,30 +51,47 @@ public sealed class BorrowReturnPage : ThemedUserControl
         _summary.Add("Overdue", IconChar.ExclamationCircle, () => SelectStatus(3));
         _summary.Add("Returned Today", IconChar.CheckCircle);
         var toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
-        _issue.Dock = DockStyle.Fill; _issue.Margin = new Padding(0, 4, 0, 4);
+        if (_issue is CenteredIconButton issueIcon) { issueIcon.TextOnly = false; issueIcon.IconChar = IconChar.Book; issueIcon.IconSize = 16; }
+        _issue.AccessibleName = "Borrow Book"; _issue.Dock = DockStyle.Fill; _issue.Margin = new Padding(0, 4, 0, 4);
         _search.Margin = new Padding(0, 4, 8, 4);
         _list.Controls.Add(toolbar, 0, 2); _list.Controls.Add(_status, 0, 3); _list.Controls.Add(_grid, 0, 4);
-        var paging = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty };
+        var paging = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
+        paging.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         paging.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
         var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
         right.Controls.AddRange(new Control[] { _next, _pageLabel, _prev, _size, new Label { Text = "Rows:", Width = 42, Height = 32, TextAlign = ContentAlignment.MiddleCenter, Font = Theme.Caption } });
         foreach (Control control in right.Controls) control.Margin = new Padding(4, 8, 0, 0);
-        _count.Margin = Padding.Empty;
+        _count.Margin = Padding.Empty; _count.Padding = Padding.Empty; _count.TextAlign = ContentAlignment.MiddleLeft;
         paging.Controls.Add(_count, 0, 0); paging.Controls.Add(right, 1, 0); _list.Controls.Add(paging, 0, 5); Controls.Add(_list);
-        void InstallToolbar() { bool compact = ClientSize.Width < 590; CatalogToolbarChrome.Install(_list, toolbar, _status, _search, _filter, _issue, _sort, _chips, compact, true); toolbar.ColumnStyles[3].Width = _permissions.Can(RolePermission.BorrowReturnBorrow) ? (compact ? 44 : 160) : 0; _issue.Text = compact ? "+" : "+ Borrow Book"; }
+        void InstallToolbar() { bool compact = ClientSize.Width < 590; CatalogToolbarChrome.Install(_list, toolbar, _status, _search, _filter, _issue, _sort, _chips, compact, true); toolbar.ColumnStyles[3].Width = _permissions.Can(RolePermission.BorrowReturnBorrow) ? (compact ? 44 : 160) : 0; _issue.Text = compact ? "" : "Borrow Book"; paging.ColumnStyles[1].Width = compact ? 245 : 300; }
         InstallToolbar(); bool wasCompact = ClientSize.Width < 590;
         Resize += (_, _) => { bool compact = ClientSize.Width < 590; if (compact != wasCompact) { wasCompact = compact; InstallToolbar(); } };
         _sort.Configure(new[] { "Newest First", "Oldest First", "Due Date", "Student Name A–Z", "Book Title A–Z" }, () => _sortIndex, i => { _sortIndex = i; Changed(); });
         AddColumn("BorrowId", "Loan ID", 12, 65); AddColumn("StudentName", "Student", 25, 110); AddColumn("Title", "Book Title", 32, 120); AddColumn("BorrowDate", "Borrow Date", 15, 95, "MMM dd, yyyy"); AddColumn("DueDate", "Due Date", 15, 95, "MMM dd, yyyy");
         AddFixed("Status", "Status", 90); AddFixed("Actions", "", 55);
-        _grid.ReadOnlyDisplayMode = true; _grid.ShowCellToolTips = true; _grid.DataBindingComplete += (_, _) => _grid.ClearRowSelection();
+        _grid.ReadOnlyDisplayMode = true; _grid.ShowCellToolTips = false;
+        _grid.DataBindingComplete += (_, _) => { _grid.ClearRowSelection(); ClearHover(); };
         _grid.CellPainting += PaintCell;
-        _grid.CellMouseMove += (_, e) => _grid.Cursor = e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "Actions" ? Cursors.Hand : Cursors.Default;
-        _grid.MouseLeave += (_, _) => _grid.Cursor = Cursors.Default;
-        _grid.CellToolTipTextNeeded += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Rows[e.RowIndex].DataBoundItem is LoanRow row) e.ToolTipText = _grid.Columns[e.ColumnIndex].Name switch { "Actions" => "View Details", "Status" => StatusText(row), _ => "" }; };
-        _grid.CellClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "Actions") OpenRow(e.RowIndex); };
-        _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) OpenRow(e.RowIndex); };
-        _grid.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _grid.CurrentRow is { } row) { e.Handled = true; e.SuppressKeyPress = true; OpenRow(row.Index); } };
+        // Match Books: the read-only grid suppresses CellMouseDown.
+        _grid.CellMouseUp += (_, e) => { if (e.Button == MouseButtons.Left && e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "Actions") OpenRow(e.RowIndex); };
+        _grid.MouseMove += (_, e) => {
+            var hit = _grid.HitTest(e.X, e.Y);
+            if (_busy || _details is not null || hit.Type != DataGridViewHitTestType.Cell || hit.RowIndex < 0 || hit.ColumnIndex < 0 || _grid.Columns[hit.ColumnIndex].Name is not ("Actions" or "Status")) { ClearHover(); return; }
+            if (_hoverRow == hit.RowIndex && _hoverColumn == hit.ColumnIndex) return;
+            ClearHover(); _hoverRow = hit.RowIndex; _hoverColumn = hit.ColumnIndex;
+            _grid.Cursor = _grid.Columns[hit.ColumnIndex].Name == "Actions" ? Cursors.Hand : Cursors.Default;
+            _hoverTimer.Start();
+        };
+        _grid.MouseLeave += (_, _) => ClearHover();
+        _grid.Scroll += (_, _) => ClearHover();
+        _hoverTimer.Tick += (_, _) => {
+            _hoverTimer.Stop();
+            if (_busy || _details is not null || _hoverRow < 0 || _hoverRow >= _grid.Rows.Count || _hoverColumn < 0 || _hoverColumn >= _grid.Columns.Count) return;
+            var point = _grid.PointToClient(Control.MousePosition); var hit = _grid.HitTest(point.X, point.Y);
+            if (hit.RowIndex != _hoverRow || hit.ColumnIndex != _hoverColumn || _grid.Rows[_hoverRow].DataBoundItem is not LoanRow row) return;
+            var rect = _grid.GetCellDisplayRectangle(_hoverColumn, _hoverRow, false);
+            _tips.Show(_grid.Columns[_hoverColumn].Name == "Actions" ? "View Details" : StatusText(row), _grid, rect.Left + rect.Width / 2, rect.Bottom + 3, 2500);
+        };
         _search.TextChanged += (_, _) => Changed(); _filter.SelectionChanged += (_, _) => Changed(); _size.SelectedIndexChanged += (_, _) => Changed();
         _prev.Click += async (_, _) => { if (_page > 1) { _page--; await ReloadAsync(); } };
         _next.Click += async (_, _) => { if ((long)_page * PageSize < _total) { _page++; await ReloadAsync(); } };
@@ -87,7 +106,18 @@ public sealed class BorrowReturnPage : ThemedUserControl
         var c = new DataGridViewTextBoxColumn { Name = property, HeaderText = title, DataPropertyName = property, FillWeight = weight, MinimumWidth = min, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable };
         if (format is not null) c.DefaultCellStyle.Format = format; _grid.Columns.Add(c);
     }
-    private void AddFixed(string name, string title, int width) => _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = name, HeaderText = title, Width = width, MinimumWidth = width, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.MiddleCenter } });
+    private void ClearHover()
+    {
+        _hoverTimer.Stop(); _tips.Hide(_grid); _hoverRow = _hoverColumn = -1;
+        if (!IsDisposed && !Disposing) _grid.Cursor = Cursors.Default;
+    }
+    private void AddFixed(string name, string title, int width)
+    {
+        var column = new DataGridViewTextBoxColumn { Name = name, HeaderText = title, Width = width, MinimumWidth = width, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable };
+        column.HeaderCell.Style.Alignment = column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+        column.HeaderCell.Style.Padding = column.DefaultCellStyle.Padding = Padding.Empty;
+        _grid.Columns.Add(column);
+    }
     private static string StatusText(LoanRow row) => row.Status == "DueToday" ? "Due Today" : row.Status;
     private void PaintCell(object? sender, DataGridViewCellPaintingEventArgs e)
     {
@@ -151,8 +181,9 @@ public sealed class BorrowReturnPage : ThemedUserControl
             var editor = new LoanEditorPage("Borrow Book", "Choose an active student and an available book.");
             var student = editor.AddPicker("Student", IconChar.UserGraduate, students.Where(x => x.IsActive).Select(x => (x.StudentId, $"{x.StudentNo} · {x.FirstName} {x.LastName}")));
             var book = editor.AddPicker("Book", IconChar.Book, books.Where(x => x.IsActive && x.AvailableCopies > 0 && eligible.Contains(x.StatusId)).Select(x => (x.BookId, $"{x.Title} · {x.Isbn} · {x.AvailableCopies} available")));
-            var remarks = editor.AddRemarks();
+            var remarks = editor.AddLoanSummary(student, book);
             editor.SetAction("Borrow Book", async () => { if (student.SelectedId is not int sid || book.SelectedId is not int bid) throw new InvalidOperationException("Select a student and book from the lists."); await _service.IssueAsync(new(sid, bid, remarks.Text)); await CloseEditorAsync(); LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", "Book borrowed successfully.", false); });
+            editor.RequireSelection(() => student.SelectedId.HasValue && book.SelectedId.HasValue, student, book);
             ShowEditor(editor);
         }
         catch (Exception ex) { if (!IsDisposed) ShowError(ex); }
@@ -168,13 +199,14 @@ public sealed class BorrowReturnPage : ThemedUserControl
             var condition = editor.AddPicker("Return Condition", IconChar.CheckCircle, conditions.Where(x => x.IsActive).Select(x => (x.Id, x.Name)));
             var remarks = editor.AddRemarks();
             editor.SetAction("Confirm Return", async () => { if (condition.SelectedId is not int id) throw new InvalidOperationException("Select the actual return condition."); await _service.ReturnAsync(new(row.BorrowId, id, remarks.Text)); await CloseEditorAsync(); LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", "Book returned successfully.", false); });
+            editor.RequireSelection(() => condition.SelectedId.HasValue, condition);
             ShowEditor(editor);
         }
         catch (Exception ex) { if (!IsDisposed) ShowError(ex); }
     }
     private void ShowEditor(LoanEditorPage editor)
     {
-        _details?.Dispose(); _details = editor; _list.Visible = false; editor.Dock = DockStyle.Fill; Controls.Add(editor); editor.BringToFront();
+        ClearHover(); _details?.Dispose(); _details = editor; _list.Visible = false; editor.Dock = DockStyle.Fill; Controls.Add(editor); editor.BringToFront();
         editor.BackRequested += async (_, _) => { if (!_busy) await CloseEditorAsync(); };
         editor.Execute = async action => { if (_busy) return; _busy = true; editor.SetBusy(true); try { await action(); } catch (Exception ex) { if (!IsDisposed) { if (!editor.IsDisposed) editor.SetBusy(false); ShowError(ex); } } finally { _busy = false; if (!editor.IsDisposed) editor.SetBusy(false); if (!IsDisposed && _details is null) await ReloadAsync(); } };
     }
@@ -186,5 +218,5 @@ public sealed class BorrowReturnPage : ThemedUserControl
         foreach (var b in new[] { _issue, _prev, _next }) { b.Font = Theme.BodyStrong; SemanticActionStyle.Apply(b, b == _issue ? SemanticAction.Accent : SemanticAction.Neutral); }
         _grid.ApplyTheme(); _grid.ClearRowSelection(); _filter.ApplyTheme(); _size.ApplyTheme(); _sort.ApplyTheme();
     }
-    protected override void Dispose(bool disposing) { if (disposing) { _debounce.Dispose(); _tips.Dispose(); } base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { _debounce.Dispose(); _hoverTimer.Dispose(); _tips.Dispose(); } base.Dispose(disposing); }
 }
