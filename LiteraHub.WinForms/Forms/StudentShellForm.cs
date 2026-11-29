@@ -15,6 +15,7 @@ public sealed class StudentShellForm : Form
     private readonly IAuthService _auth;
     private readonly IProfileService _profile;
     private readonly StudentPortalRepository _portal;
+    private readonly CirculationRepository _circulation;
     private readonly SidebarNav _nav = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly TableLayoutPanel _root = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
     private readonly TableLayoutPanel _main = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
@@ -29,11 +30,11 @@ public sealed class StudentShellForm : Form
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr handle, int msg, IntPtr wParam, IntPtr lParam);
 
-    public StudentShellForm(ISessionContext session, IAuthService auth, IProfileService profile, StudentPortalRepository portal)
+    public StudentShellForm(ISessionContext session, IAuthService auth, IProfileService profile, StudentPortalRepository portal, CirculationRepository circulation)
     {
         if (session.Current is not { } actor || !StudentAccountPolicy.IsStudentRole(actor.RoleName) || actor.StudentId is not > 0)
             throw new UnauthorizedAccessException("Student session required.");
-        _session = session; _auth = auth; _profile = profile; _portal = portal;
+        _session = session; _auth = auth; _profile = profile; _portal = portal; _circulation = circulation;
         Text = "LiteraHub — Student"; FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterScreen;
         AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi; DoubleBuffered = true; MinimizeBox = true; MaximizeBox = false;
         _root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 220)); _root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -44,12 +45,12 @@ public sealed class StudentShellForm : Form
         _topBar.MouseDown += (_, e) => { if (!_fullscreen && e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } };
         _topBar.DoubleClick += (_, _) => ToggleFullscreen();
         _main.Controls.Add(_topBar, 0, 0); _main.Controls.Add(_host, 0, 1); _root.Controls.Add(_nav, 0, 0); _root.Controls.Add(_main, 1, 0); Controls.Add(_root);
-        _nav.SetItems(new[] { new NavItem("home", "Home", AppIcons.Home), new NavItem("profile", "Profile && Settings", IconChar.UserAlt) });
+        _nav.SetItems(new[] { new NavItem("home", "Home", AppIcons.Home), new NavItem("browse", "Browse Books", IconChar.Book), new NavItem("loans", "My Borrowings", IconChar.BookOpen), new NavItem("requests", "My Requests", IconChar.Clock), new NavItem("renewals", "Renewals", IconChar.SyncAlt), new NavItem("fines", "My Fines", IconChar.Coins), new NavItem("notices", "Notifications", IconChar.Bell), new NavItem("profile", "Profile && Settings", IconChar.UserAlt) });
         _nav.SetUser(actor.Username, "Student"); _nav.ItemSelected += async (_, key) => await NavigateAsync(key);
         _nav.ToggleRequested += (_, _) => { _compact = !_compact; ApplyNavigation(); };
-        _nav.LogoutRequested += (_, _) => { if (_page is ProfilePage { IsBusy: true }) return; if (ThemedMessageDialog.Confirm(this, "Sign Out", "Sign out of your student account?", false, "Sign Out")) EndSession(); };
+        _nav.LogoutRequested += (_, _) => { if ((_page is ProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true })) return; if (ThemedMessageDialog.Confirm(this, "Sign Out", "Sign out of your student account?", false, "Sign Out")) EndSession(); };
         Theme.Changed += ThemeChanged; _sessionTimer.Tick += async (_, _) => await ValidateSessionAsync();
-        FormClosing += (_, e) => { if (!_closing && _page is ProfilePage { IsBusy: true }) { e.Cancel = true; return; } _closing = true; _sessionTimer.Stop(); };
+        FormClosing += (_, e) => { if (!_closing && (_page is ProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true })) { e.Cancel = true; return; } _closing = true; _sessionTimer.Stop(); };
     }
     protected override async void OnLoad(EventArgs e)
     {
@@ -62,7 +63,7 @@ public sealed class StudentShellForm : Form
     private void ToggleFullscreen() { if (_closing) return; _fullscreen = !_fullscreen; if (_fullscreen) { var display = Screen.FromControl(this).Bounds; WindowState = FormWindowState.Normal; Bounds = display; ApplyNavigation(); } else RestoreWindow(); _window.SetMaximizedState(_fullscreen); }
     private async Task NavigateAsync(string key)
     {
-        if (_closing || _validating || _page is ProfilePage { IsBusy: true }) { _nav.SelectItem(_key); return; }
+        if (_closing || _validating || (_page is ProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true })) { _nav.SelectItem(_key); return; }
         _validating = true;
         try
         {
@@ -76,7 +77,7 @@ public sealed class StudentShellForm : Form
                 var profilePage = new ProfilePage(_profile, studentMode: true);
                 profilePage.UsernameChanged += (_, _) => _nav.SetUser(_session.Current?.Username ?? "", "Student"); next = profilePage;
             }
-            else { key = "home"; next = new StudentHomePage(info); }
+            else { next = new StudentPortalPage(key, info, _portal, _circulation, async target => await NavigateAsync(target)); }
             if (_page is not null) { _host.Controls.Remove(_page); _page.Dispose(); }
             _page = next; next.Dock = DockStyle.Fill; _host.Controls.Add(next); _key = key; _nav.SelectItem(key); _nav.SetUser(info.Username, "Student");
         }
@@ -85,7 +86,7 @@ public sealed class StudentShellForm : Form
     }
     private async Task ValidateSessionAsync()
     {
-        if (_closing || _validating || !Enabled || _page is ProfilePage { IsBusy: true }) return;
+        if (_closing || _validating || !Enabled || (_page is ProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true })) return;
         _validating = true;
         try
         {

@@ -177,7 +177,7 @@ internal static class Program
 
             if (StudentAccountPolicy.IsStudentRole(login.Session.RoleName))
             {
-                using var studentShell = new StudentShellForm(session, auth, profile, studentPortal);
+                using var studentShell = new StudentShellForm(session, auth, profile, studentPortal, circulationMaintenance);
                 studentShell.ShowDialog(); auth.Logout();
                 if (!studentShell.LoggedOut) return;
                 continue;

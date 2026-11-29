@@ -195,6 +195,51 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
             """, new { today }, tx);
         await tx.CommitAsync(); return new(rows, total, page, query.PageSize, summary);
     }
+    public async Task<LoanPage> SearchOwnLoansAsync(LoanQuery query)
+    {
+        CirculationPolicy.ValidateQuery(query);
+        var actor = Actor;
+        await using var db = factory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        int own = await OwnStudentAsync(db, tx, actor);
+        DateTime today = await TodayAsync(db, tx);
+        const string from = """
+            FROM dbo.BorrowReturns l JOIN dbo.Students s ON s.StudentId=l.StudentId
+            JOIN dbo.Books b ON b.BookId=l.BookId LEFT JOIN dbo.BookStatuses c ON c.StatusId=l.ReturnConditionStatusId
+            LEFT JOIN dbo.BookStatuses ic ON ic.StatusId=l.IssueConditionStatusId
+            CROSS APPLY (VALUES(CASE WHEN l.Status=N'Returned' THEN N'Returned' WHEN l.DueDate<@today THEN N'Overdue'
+                WHEN l.DueDate=@today THEN N'DueToday' ELSE N'Borrowed' END)) d(DisplayStatus)
+            """;
+        const string where = """
+            WHERE l.StudentId=@own AND (@status IS NULL OR d.DisplayStatus=@status)
+              AND (@borrowDate IS NULL OR l.BorrowDate=@borrowDate) AND (@returnDate IS NULL OR l.ReturnDate=@returnDate)
+              AND (@search=N'' OR CHARINDEX(@search,s.StudentNo)>0 OR CHARINDEX(@search,s.FirstName)>0
+                OR CHARINDEX(@search,s.LastName)>0 OR CHARINDEX(@search,CONCAT(s.FirstName,N' ',s.LastName))>0
+                OR CHARINDEX(@search,b.Title)>0 OR CHARINDEX(@search,l.Isbn)>0 OR CHARINDEX(@search,CONVERT(nvarchar(20),l.BorrowId))>0
+                OR CHARINDEX(@search,CASE WHEN l.CopyId IS NULL THEN N'' ELSE N'CPY-'+RIGHT(REPLICATE(N'0',8)+CONVERT(nvarchar(20),l.CopyId),CASE WHEN LEN(CONVERT(nvarchar(20),l.CopyId))>8 THEN LEN(CONVERT(nvarchar(20),l.CopyId)) ELSE 8 END) END)>0
+                OR CHARINDEX(@search,CONVERT(nvarchar(10),l.BorrowDate,23))>0 OR CHARINDEX(@search,CONVERT(nvarchar(10),l.ReturnDate,23))>0)
+            """;
+        var args = new DynamicParameters(new { own, today, status = query.Status?.ToString(), borrowDate = query.BorrowDate?.Date, returnDate = query.ReturnDate?.Date, search = query.Search?.Trim() ?? "" });
+        int total = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) " + from + " " + where, args, tx);
+        int page = Math.Min(query.Page, Math.Max(1, (int)(((long)total + query.PageSize - 1) / query.PageSize)));
+        args.Add("offset", (page - 1) * query.PageSize); args.Add("size", query.PageSize);
+        string order = query.Sort switch { LoanSort.Oldest => "l.BorrowDate ASC,l.BorrowId ASC", LoanSort.DueDate => "l.DueDate ASC,l.BorrowId ASC", LoanSort.StudentName => "s.LastName,s.FirstName,l.BorrowId", LoanSort.Title => "b.Title,l.BorrowId", _ => "l.BorrowDate DESC,l.BorrowId DESC" };
+        var rows = (await db.QueryAsync<LoanRow>("""
+            SELECT l.BorrowId,l.StudentId,l.BookId,s.StudentNo,CONCAT(s.FirstName,N' ',s.LastName) StudentName,
+            l.Isbn,b.Title,l.BorrowDate,l.DueDate,l.ReturnDate,d.DisplayStatus Status,l.Remarks,l.ReturnRemarks,
+            c.Name ReturnCondition,l.CreatedByUserId,l.ReturnedByUserId,l.ReturnedAt,
+            l.CopyId,ic.Name IssueCondition,l.IssueDefectNotes,l.ReturnDefectNotes,l.IssueConditionProvisional,l.ConditionalAcknowledgedAt
+            """ + " " + from + " " + where + " ORDER BY " + order + " OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY;", args, tx)).ToList();
+        var summary = await db.QuerySingleAsync<LoanSummary>("""
+            SELECT COUNT(CASE WHEN Status=N'Borrowed' THEN 1 END) Active,
+              COUNT(CASE WHEN Status=N'Borrowed' AND DueDate=@today THEN 1 END) DueToday,
+              COUNT(CASE WHEN Status=N'Borrowed' AND DueDate<@today THEN 1 END) Overdue,
+              COUNT(CASE WHEN Status=N'Returned' AND ReturnDate=@today THEN 1 END) ReturnedToday
+            FROM dbo.BorrowReturns WHERE StudentId=@own;
+            """, new { today, own }, tx);
+        if (session.Current != actor) throw new UnauthorizedAccessException("Student session changed.");
+        await tx.CommitAsync(); return new(rows, total, page, query.PageSize, summary);
+    }
     private static async Task<(DateTime Today, int LoanDays)> CheckLoanEligibilityAsync(DbConnection db, DbTransaction tx, IssueLoanInput input)
     {
         DateTime today = await TodayAsync(db, tx);

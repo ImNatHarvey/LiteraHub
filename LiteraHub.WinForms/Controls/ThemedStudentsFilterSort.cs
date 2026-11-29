@@ -281,7 +281,14 @@ public sealed class ThemedStudentsFilterSort : IconButton
         {
             int index = i;
             Option(statuses[i], _customStatuses is null ? statusIcons[i] : statuses[i] switch
-            { "All" => "all", "Pending" or "Ready" or "Outstanding" => "clock", "Approved" or "Picked Up" or "Settled" => "active", "Rejected" or "Cancelled" or "Expired" => "rejected", _ => "all" }, StatusIndex == i, () => StatusIndex = index);
+            {
+                "All" => "all",
+                "Pending" or "Ready" or "Outstanding" or "Due Today" or "Unread" => "clock",
+                "Approved" or "Picked Up" or "Settled" or "Available" or "Read" or "Returned" => "active",
+                "Rejected" or "Cancelled" or "Expired" or "Unavailable" or "Overdue" => "rejected",
+                "Borrowed" => "loan",
+                _ => "all"
+            }, StatusIndex == i, () => StatusIndex = index);
         }
 
         if (_customStatuses is null && !_accountMode && !_loanMode && !_copyMode)
