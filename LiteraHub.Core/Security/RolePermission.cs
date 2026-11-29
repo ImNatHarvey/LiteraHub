@@ -40,6 +40,8 @@ public enum RolePermission
     ReportsExport,
     ActivityLogView,
     StudentsManageAccounts,
+    BorrowReturnRecordPayment,
+    BorrowReturnWaiveFine,
 }
 
 

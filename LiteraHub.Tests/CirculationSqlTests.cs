@@ -55,7 +55,7 @@ public sealed class CirculationSqlTests(ITestOutputHelper output)
             catch (InvalidOperationException) { return 0; }
         }
         var results = await Task.WhenAll(Attempt(a), Attempt(b));
-        Assert.Single(results.Where(x => x > 0));
+        Assert.Single(results, x => x > 0);
         int loan = results.Single(x => x > 0);
         Assert.Equal(0, await db.QuerySingleAsync<int>("SELECT AvailableCopies FROM dbo.Books WHERE BookId=@last", new { last }));
         var found = await repo.SearchAsync(new(Search: "9780000000001"));

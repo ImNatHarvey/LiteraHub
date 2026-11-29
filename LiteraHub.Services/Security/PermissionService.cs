@@ -83,7 +83,8 @@ public sealed class PermissionService : IPermissionService
             RolePermission.RolesView or RolePermission.RolesAdd or RolePermission.RolesEdit or
                 RolePermission.RolesArchiveRestore or RolePermission.RolesDelete => RolePermission.RolesView,
             RolePermission.BorrowReturnView or RolePermission.BorrowReturnBorrow or
-                RolePermission.BorrowReturnReturn => RolePermission.BorrowReturnView,
+                RolePermission.BorrowReturnReturn or RolePermission.BorrowReturnRecordPayment or
+                RolePermission.BorrowReturnWaiveFine => RolePermission.BorrowReturnView,
             RolePermission.ReportsView or RolePermission.ReportsExport => RolePermission.ReportsView,
             RolePermission.ActivityLogView => RolePermission.ActivityLogView,
             _ => null

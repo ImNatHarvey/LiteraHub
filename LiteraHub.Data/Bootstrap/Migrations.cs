@@ -25,6 +25,7 @@ internal static class Migrations
         new Migration(17, "Enforce loan lifecycle and record return metadata", V17()),
         new Migration(18, "Add transactional book requests and reservations", V18()),
         new Migration(19, "Add renewal requests and FIFO queue indexing", V19()),
+        new Migration(20, "Add fine policy snapshots, ledger and student notifications", V20()),
     };
 
     private static string Index(string name, string table, string columns) =>
@@ -691,6 +692,55 @@ internal static class Migrations
         INSERT dbo.Settings(SettingKey,SettingValue)
         SELECT v.K,v.V FROM (VALUES(N'MaxRenewals',N'1'),(N'RenewalDays',N'7')) v(K,V)
         WHERE NOT EXISTS(SELECT 1 FROM dbo.Settings s WHERE s.SettingKey=v.K);
+        """
+    };
+    private static string[] V20() => new[]
+    {
+        """
+        ALTER TABLE dbo.BorrowReturns ADD
+            FineDailyRate DECIMAL(12,2) NOT NULL CONSTRAINT DF_BorrowReturns_FineDailyRate DEFAULT 0,
+            FineGraceDays INT NOT NULL CONSTRAINT DF_BorrowReturns_FineGraceDays DEFAULT 0,
+            FineCap DECIMAL(12,2) NOT NULL CONSTRAINT DF_BorrowReturns_FineCap DEFAULT 0;
+        """,
+        """
+        ALTER TABLE dbo.BorrowReturns ADD CONSTRAINT CK_BorrowReturns_FinePolicy CHECK (
+            FineDailyRate BETWEEN 0 AND 100000 AND FineGraceDays BETWEEN 0 AND 3650 AND FineCap BETWEEN 0 AND 10000000);
+        CREATE TABLE dbo.FineAssessments (
+            FineId INT IDENTITY PRIMARY KEY,
+            BorrowId INT NOT NULL UNIQUE REFERENCES dbo.BorrowReturns(BorrowId),
+            ChargeableDays INT NOT NULL CHECK (ChargeableDays > 0),
+            Amount DECIMAL(12,2) NOT NULL CHECK (Amount > 0 AND Amount <= 10000000),
+            AssessedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+        );
+        CREATE TABLE dbo.FineLedgerEntries (
+            EntryId INT IDENTITY PRIMARY KEY,
+            FineId INT NOT NULL REFERENCES dbo.FineAssessments(FineId),
+            OperationId UNIQUEIDENTIFIER NOT NULL UNIQUE,
+            Kind NVARCHAR(10) NOT NULL CHECK (Kind IN(N'Payment',N'Waiver')),
+            Amount DECIMAL(12,2) NOT NULL CHECK (Amount > 0 AND Amount <= 10000000),
+            Reason NVARCHAR(250) NOT NULL CHECK (LEN(LTRIM(RTRIM(Reason)))>0),
+            ActorUserId INT NOT NULL,
+            CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+        );
+        CREATE INDEX IX_FineLedgerEntries_Fine ON dbo.FineLedgerEntries(FineId,EntryId);
+        CREATE TABLE dbo.StudentNotifications (
+            NotificationId INT IDENTITY PRIMARY KEY,
+            StudentId INT NOT NULL REFERENCES dbo.Students(StudentId),
+            Kind NVARCHAR(32) NOT NULL CHECK (Kind IN(N'ReservationApproved',N'ReservationPickedUp',N'RequestRejected',N'RequestExpired',N'RequestCancelled',N'RenewalApproved',N'RenewalRejected',N'RenewalCancelled',N'FineAssessed',N'FinePayment',N'FineWaiver')),
+            EntityId INT NOT NULL CHECK (EntityId>0),
+            CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+            ReadAt DATETIME2 NULL,
+            CONSTRAINT UQ_StudentNotifications_Event UNIQUE(StudentId,Kind,EntityId)
+        );
+        CREATE INDEX IX_StudentNotifications_Recipient ON dbo.StudentNotifications(StudentId,NotificationId DESC);
+        INSERT dbo.Settings(SettingKey,SettingValue)
+        SELECT v.K,v.V FROM (VALUES(N'FineDailyRate',N'0'),(N'FineGraceDays',N'0'),(N'FineCap',N'0'),(N'FineBlockOutstanding',N'0')) v(K,V)
+        WHERE NOT EXISTS(SELECT 1 FROM dbo.Settings s WHERE s.SettingKey=v.K);
+        INSERT dbo.RolePermissions(RoleId,PermissionKey)
+        SELECT r.RoleId,p.PermissionKey FROM dbo.Roles r
+        CROSS JOIN (VALUES(N'BorrowReturnRecordPayment'),(N'BorrowReturnWaiveFine')) p(PermissionKey)
+        WHERE r.IsSystem=1 AND (r.Name=N'Admin' OR (r.Name=N'Librarian' AND p.PermissionKey=N'BorrowReturnRecordPayment'))
+          AND NOT EXISTS(SELECT 1 FROM dbo.RolePermissions x WHERE x.RoleId=r.RoleId AND x.PermissionKey=p.PermissionKey);
         """
     };
 }

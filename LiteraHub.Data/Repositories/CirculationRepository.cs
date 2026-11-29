@@ -7,8 +7,9 @@ using LiteraHub.Core.Security;
 
 namespace LiteraHub.Data.Repositories;
 
-public sealed class CirculationRepository(IDbConnectionFactory factory, ISessionContext session) : ICirculationRepository, IBookRequestRepository, IRenewalRepository
+public sealed class CirculationRepository(IDbConnectionFactory factory, ISessionContext session) : ICirculationRepository, IBookRequestRepository, IRenewalRepository, IFineRepository, IStudentNotificationRepository
 {
+    private IDbConnectionFactory FineFactory => factory;
     private UserSession Actor => session.Current ?? throw new UnauthorizedAccessException("Sign in first.");
     private static async Task AuthorizeAsync(DbConnection db, DbTransaction tx, UserSession actor, RolePermission permission)
     {
@@ -62,6 +63,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
             INSERT dbo.BorrowReturns(StudentId,BookId,Isbn,BorrowDate,DueDate,Remarks,Status,CreatedByUserId)
             OUTPUT INSERTED.BorrowId VALUES(@StudentId,@BookId,@Isbn,@today,@due,@remarks,N'Borrowed',@UserId);
             """, new { input.StudentId, input.BookId, book.Isbn, today, due = today.AddDays(loanDays), remarks, actor.UserId }, tx);
+        await SnapshotFinePolicyAsync(db, tx, id);
         await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, AuditAction.Borrowed, id));
         await tx.CommitAsync(); return id;
     }
@@ -99,7 +101,11 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
             OUTPUT INSERTED.RenewalId WHERE BorrowId=@BorrowId AND Status=N'Pending';
             """, new { input.BorrowId, actor.UserId }, tx);
         foreach (int renewalId in closedRenewals)
+        {
             await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, AuditAction.RenewalCancelled, renewalId));
+            await NotifyAsync(db, tx, identity.StudentId, "RenewalCancelled", renewalId);
+        }
+        await AssessReturnedFineAsync(db, tx, actor, input.BorrowId, identity.StudentId, today);
         await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, AuditAction.Returned, input.BorrowId));
         await tx.CommitAsync();
     }
@@ -150,6 +156,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         var settings = (await db.QueryAsync<(string Key, string Value)>("SELECT SettingKey,SettingValue FROM dbo.Settings WHERE SettingKey IN(N'LoanDays',N'MaxActiveLoans')", transaction: tx)).ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
         int loanDays = CirculationPolicy.ReadPositiveSetting(settings.GetValueOrDefault("LoanDays"), "LoanDays", 3650);
         int maxLoans = CirculationPolicy.ReadPositiveSetting(settings.GetValueOrDefault("MaxActiveLoans"), "MaxActiveLoans", 1000);
+        await DemandNoOutstandingFineAsync(db, tx, input.StudentId);
         int count = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND Status=N'Borrowed'", new { input.StudentId }, tx);
         if (count >= maxLoans) throw new InvalidOperationException("Active loan limit reached.");
         if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND Status=N'Borrowed' AND DueDate<@today", new { input.StudentId, today }, tx) > 0)
@@ -238,6 +245,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
             UPDATE dbo.BookRequests SET Status=N'Ready',ReviewedAt=SYSUTCDATETIME(),ReviewerUserId=@UserId,
                 PickupUntil=DATEADD(hour,@hours,SYSUTCDATETIME()) WHERE RequestId=@requestId AND Status=N'Pending' AND PendingUntil>SYSUTCDATETIME();
             """, new { requestId, actor.UserId, hours }, tx) != 1) throw new InvalidOperationException("Request expired or changed.");
+        await NotifyAsync(db, tx, request.StudentId, "ReservationApproved", requestId);
         await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, AuditAction.ReservationApproved, requestId));
         await tx.CommitAsync();
     }
@@ -263,6 +271,8 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
             UPDATE dbo.BookRequests SET Status=N'PickedUp',ClosedAt=SYSUTCDATETIME(),BorrowId=@id
             WHERE RequestId=@requestId AND Status=N'Ready' AND PickupUntil>SYSUTCDATETIME();
             """, new { id, requestId }, tx) != 1) throw new InvalidOperationException("Reservation expired or changed.");
+        await SnapshotFinePolicyAsync(db, tx, id);
+        await NotifyAsync(db, tx, request.StudentId, "ReservationPickedUp", requestId);
         await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, AuditAction.ReservationPickedUp, requestId));
         await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, AuditAction.Borrowed, id));
         await tx.CommitAsync(); return id;
@@ -294,6 +304,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         if (request.Status == "Ready" && await db.ExecuteAsync("UPDATE dbo.Books SET AvailableCopies=AvailableCopies+1 WHERE BookId=@BookId AND AvailableCopies<TotalCopies", request, tx) != 1)
             throw new InvalidOperationException("Release conflicts with inventory.");
         var action = target switch { "Rejected" => AuditAction.RequestRejected, "Expired" => AuditAction.RequestExpired, _ => AuditAction.RequestCancelled };
+        await NotifyAsync(db, tx, request.StudentId, action.ToString(), requestId);
         await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, action, requestId));
         await tx.CommitAsync();
     }
@@ -324,13 +335,17 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
           AND NOT EXISTS(SELECT 1 FROM dbo.BorrowReturns l WHERE l.StudentId=s.StudentId AND l.Status=N'Borrowed'
               AND (l.BookId=@bookId OR l.DueDate<@today))
           AND (SELECT COUNT(*) FROM dbo.BorrowReturns l WHERE l.StudentId=s.StudentId AND l.Status=N'Borrowed')<@maxLoans
+          AND (@blockFines=0 OR NOT EXISTS(SELECT 1 FROM dbo.FineAssessments f
+              JOIN dbo.BorrowReturns fl ON fl.BorrowId=f.BorrowId WHERE fl.StudentId=s.StudentId
+              AND f.Amount>COALESCE((SELECT SUM(e.Amount) FROM dbo.FineLedgerEntries e WHERE e.FineId=f.FineId),0)))
         ORDER BY r.SubmittedAt,r.RequestId;
         """;
     private static async Task<int[]> QueueAsync(DbConnection db, DbTransaction tx, int bookId)
     {
         int maxLoans = await RequestSettingAsync(db, tx, "MaxActiveLoans", 1000);
         var today = await TodayAsync(db, tx);
-        return (await db.QueryAsync<int>(EligibleQueueSql, new { bookId, maxLoans, today }, tx)).ToArray();
+        bool blockFines = await ReadFineBlockAsync(db, tx);
+        return (await db.QueryAsync<int>(EligibleQueueSql, new { bookId, maxLoans, today, blockFines }, tx)).ToArray();
     }
     private static async Task<int?> QueueHeadAsync(DbConnection db, DbTransaction tx, int bookId) =>
         (await QueueAsync(db, tx, bookId)).Select(x => (int?)x).FirstOrDefault();
@@ -363,6 +378,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
     private static async Task ValidateRenewalAsync(DbConnection db, DbTransaction tx, int borrowId, RenewalLoan loan)
     {
         var today = await TodayAsync(db, tx);
+        await DemandNoOutstandingFineAsync(db, tx, loan.StudentId);
         if (loan.Status != "Borrowed" || loan.DueDate < today) throw new InvalidOperationException("Only current, non-overdue loans can be renewed.");
         int max = await RequestSettingAsync(db, tx, "MaxRenewals", 100);
         if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.LoanRenewals WHERE BorrowId=@borrowId AND Status=N'Approved'", new { borrowId }, tx) >= max)
@@ -418,6 +434,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
             throw new InvalidOperationException("Renewal is no longer pending.");
         if (approve && await db.ExecuteAsync("UPDATE dbo.BorrowReturns SET DueDate=@due WHERE BorrowId=@BorrowId AND Status=N'Borrowed' AND DueDate=@OriginalDueDate", new { due, row.BorrowId, row.OriginalDueDate }, tx) != 1)
             throw new InvalidOperationException("Loan has changed.");
+        await NotifyAsync(db, tx, loan.StudentId, approve ? "RenewalApproved" : "RenewalRejected", renewalId);
         await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, approve ? AuditAction.RenewalApproved : AuditAction.RenewalRejected, renewalId));
         await tx.CommitAsync();
     }
@@ -437,5 +454,194 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
                 ORDER BY r.RenewalId DESC OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY;
             """, new { own, offset = (page - 1) * pageSize, pageSize }, tx)).ToList();
         await tx.CommitAsync(); return rows;
+    }
+
+    // Fine ledger and student notification operations.
+    private static async Task SnapshotFinePolicyAsync(DbConnection db, DbTransaction tx, int borrowId)
+    {
+        var settings = (await db.QueryAsync<(string Key, string Value)>("""
+            SELECT SettingKey,SettingValue FROM dbo.Settings WHERE SettingKey IN(N'FineDailyRate',N'FineGraceDays',N'FineCap');
+            """, transaction: tx)).ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
+        var policy = FinePolicy.Parse(settings.GetValueOrDefault("FineDailyRate"), settings.GetValueOrDefault("FineGraceDays"), settings.GetValueOrDefault("FineCap"));
+        if (await db.ExecuteAsync("UPDATE dbo.BorrowReturns SET FineDailyRate=@DailyRate,FineGraceDays=@GraceDays,FineCap=@Cap WHERE BorrowId=@borrowId", new { borrowId, policy.DailyRate, policy.GraceDays, policy.Cap }, tx) != 1)
+            throw new InvalidOperationException("Unable to capture fine policy.");
+    }
+    private static async Task<bool> ReadFineBlockAsync(DbConnection db, DbTransaction tx) =>
+        FinePolicy.ParseBlock(await db.QuerySingleOrDefaultAsync<string>("SELECT SettingValue FROM dbo.Settings WHERE SettingKey=N'FineBlockOutstanding'", transaction: tx));
+    private static async Task DemandNoOutstandingFineAsync(DbConnection db, DbTransaction tx, int studentId)
+    {
+        if (!await ReadFineBlockAsync(db, tx)) return;
+        if (await db.ExecuteScalarAsync<int>("""
+            SELECT COUNT(*) FROM dbo.FineAssessments f JOIN dbo.BorrowReturns l ON l.BorrowId=f.BorrowId
+            WHERE l.StudentId=@studentId AND f.Amount>COALESCE((SELECT SUM(e.Amount) FROM dbo.FineLedgerEntries e WHERE e.FineId=f.FineId),0);
+            """, new { studentId }, tx) > 0) throw new InvalidOperationException("Settle outstanding library fines first.");
+    }
+    private sealed class FineLoan
+    {
+        public DateTime DueDate { get; set; }
+        public DateTime? ReturnDate { get; set; }
+        public decimal FineDailyRate { get; set; }
+        public int FineGraceDays { get; set; }
+        public decimal FineCap { get; set; }
+        public FineCalculation Calculate(DateTime today) => FinePolicy.Calculate(new(FineDailyRate, FineGraceDays, FineCap), DueDate, ReturnDate ?? today);
+    }
+    private static async Task<FineLoan> ReadFineLoanAsync(DbConnection db, DbTransaction tx, int borrowId, int? own) =>
+        await db.QuerySingleOrDefaultAsync<FineLoan>("""
+            SELECT DueDate,ReturnDate,FineDailyRate,FineGraceDays,FineCap FROM dbo.BorrowReturns
+            WHERE BorrowId=@borrowId AND (@own IS NULL OR StudentId=@own);
+            """, new { borrowId, own }, tx) ?? throw new InvalidOperationException("Loan unavailable.");
+    private static async Task AssessReturnedFineAsync(DbConnection db, DbTransaction tx, UserSession actor, int borrowId, int studentId, DateTime today)
+    {
+        var loan = await ReadFineLoanAsync(db, tx, borrowId, studentId);
+        if (loan.ReturnDate is null) throw new InvalidOperationException("Only a returned loan can be assessed.");
+        var calculation = loan.Calculate(today);
+        if (calculation.Amount == 0) return;
+        int? fineId = await db.QuerySingleOrDefaultAsync<int?>("""
+            INSERT dbo.FineAssessments(BorrowId,ChargeableDays,Amount) OUTPUT INSERTED.FineId
+            SELECT @borrowId,@ChargeableDays,@Amount WHERE NOT EXISTS(SELECT 1 FROM dbo.FineAssessments WITH(UPDLOCK,HOLDLOCK) WHERE BorrowId=@borrowId);
+            """, new { borrowId, calculation.ChargeableDays, calculation.Amount }, tx);
+        if (fineId is int id)
+        {
+            await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, AuditAction.FineAssessed, id));
+            await NotifyAsync(db, tx, studentId, "FineAssessed", id);
+        }
+    }
+    private static Task<int> NotifyAsync(DbConnection db, DbTransaction tx, int studentId, string kind, int entityId) =>
+        db.ExecuteAsync("""
+            INSERT dbo.StudentNotifications(StudentId,Kind,EntityId)
+            SELECT @studentId,@kind,@entityId WHERE NOT EXISTS(SELECT 1 FROM dbo.StudentNotifications WITH(UPDLOCK,HOLDLOCK)
+                WHERE StudentId=@studentId AND Kind=@kind AND EntityId=@entityId);
+            """, new { studentId, kind, entityId }, tx);
+    private static void ValidateFinePage(int page, int pageSize)
+    {
+        if (page < 1 || pageSize is < 1 or > 100 || (long)(page - 1) * pageSize > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(page));
+    }
+    private static async Task<int?> FineReadScopeAsync(DbConnection db, DbTransaction tx, UserSession actor)
+    {
+        if (StudentAccountPolicy.IsStudentRole(actor.RoleName)) return await OwnStudentAsync(db, tx, actor);
+        await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnView);
+        return null;
+    }
+    public async Task<FineCalculation> QuoteFineAsync(int borrowId)
+    {
+        var actor = Actor;
+        await using var db = FineFactory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        var own = await FineReadScopeAsync(db, tx, actor);
+        var loan = await ReadFineLoanAsync(db, tx, borrowId, own);
+        var result = loan.Calculate(await TodayAsync(db, tx));
+        await tx.CommitAsync(); return result;
+    }
+    public async Task<IReadOnlyList<FineRow>> GetFinesAsync(int? studentId = null, int page = 1, int pageSize = 25)
+    {
+        ValidateFinePage(page, pageSize);
+        var actor = Actor;
+        await using var db = FineFactory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        var own = await FineReadScopeAsync(db, tx, actor);
+        if (own.HasValue && studentId.HasValue && own != studentId) throw new UnauthorizedAccessException("Student scope required.");
+        int? scope = own ?? studentId;
+        var rows = (await db.QueryAsync<FineRow>("""
+            SELECT f.FineId,f.BorrowId,l.StudentId,s.StudentNo,b.Title,l.FineDailyRate DailyRate,l.FineGraceDays GraceDays,l.FineCap Cap,
+                f.ChargeableDays,f.Amount,f.AssessedAt,
+                COALESCE((SELECT SUM(e.Amount) FROM dbo.FineLedgerEntries e WHERE e.FineId=f.FineId AND e.Kind=N'Payment'),0) Paid,
+                COALESCE((SELECT SUM(e.Amount) FROM dbo.FineLedgerEntries e WHERE e.FineId=f.FineId AND e.Kind=N'Waiver'),0) Waived
+            FROM dbo.FineAssessments f JOIN dbo.BorrowReturns l ON l.BorrowId=f.BorrowId
+            JOIN dbo.Students s ON s.StudentId=l.StudentId JOIN dbo.Books b ON b.BookId=l.BookId
+            WHERE (@scope IS NULL OR l.StudentId=@scope) ORDER BY f.FineId DESC OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY;
+            """, new { scope, offset = (page - 1) * pageSize, pageSize }, tx)).ToList();
+        await tx.CommitAsync(); return rows;
+    }
+    public async Task<IReadOnlyList<FineLedgerRow>> GetFineLedgerAsync(int fineId)
+    {
+        var actor = Actor;
+        await using var db = FineFactory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        var own = await FineReadScopeAsync(db, tx, actor);
+        if (await db.ExecuteScalarAsync<int>("""
+            SELECT COUNT(*) FROM dbo.FineAssessments f JOIN dbo.BorrowReturns l ON l.BorrowId=f.BorrowId
+            WHERE f.FineId=@fineId AND (@own IS NULL OR l.StudentId=@own);
+            """, new { fineId, own }, tx) != 1) throw new InvalidOperationException("Fine unavailable.");
+        var rows = (await db.QueryAsync<FineLedgerRow>("""
+            SELECT EntryId,FineId,OperationId,Kind,Amount,
+              CASE WHEN @own IS NULL THEN Reason ELSE N'' END Reason,
+              CASE WHEN @own IS NULL THEN ActorUserId ELSE 0 END ActorUserId,CreatedAt
+            FROM dbo.FineLedgerEntries WHERE FineId=@fineId ORDER BY EntryId DESC;
+            """, new { fineId, own }, tx)).ToList();
+        await tx.CommitAsync(); return rows;
+    }
+    private sealed class FineIdentity { public int StudentId { get; set; } public decimal Amount { get; set; } }
+    public async Task<int> RecordFineEntryAsync(FineEntryInput input)
+    {
+        string reason = FinePolicy.ValidateEntry(input);
+        string kind = input.Kind.ToString();
+        var actor = Actor;
+        var permission = input.Kind == FineEntryKind.Payment ? RolePermission.BorrowReturnRecordPayment : RolePermission.BorrowReturnWaiveFine;
+        await using var db = FineFactory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        await AuthorizeAsync(db, tx, actor, permission);
+        int? student = await db.QuerySingleOrDefaultAsync<int?>("""
+            SELECT l.StudentId FROM dbo.FineAssessments f WITH(READCOMMITTEDLOCK) JOIN dbo.BorrowReturns l WITH(READCOMMITTEDLOCK) ON l.BorrowId=f.BorrowId
+            WHERE f.FineId=@FineId;
+            """, input, tx);
+        if (student is null) throw new InvalidOperationException("Fine unavailable.");
+        await LockStudentAsync(db, tx, student.Value, false);
+        var fine = await db.QuerySingleOrDefaultAsync<FineIdentity>("""
+            SELECT l.StudentId,f.Amount FROM dbo.FineAssessments f WITH(UPDLOCK,HOLDLOCK) JOIN dbo.BorrowReturns l ON l.BorrowId=f.BorrowId WHERE f.FineId=@FineId;
+            """, input, tx) ?? throw new InvalidOperationException("Fine unavailable.");
+        var previous = await db.QuerySingleOrDefaultAsync<FineLedgerRow>("""
+            SELECT EntryId,FineId,OperationId,Kind,Amount,Reason,ActorUserId,CreatedAt FROM dbo.FineLedgerEntries WITH(UPDLOCK,HOLDLOCK) WHERE OperationId=@OperationId;
+            """, input, tx);
+        if (previous is not null)
+        {
+            if (previous.FineId != input.FineId || previous.Kind != kind || previous.Amount != input.Amount || previous.Reason != reason || previous.ActorUserId != actor.UserId)
+                throw new InvalidOperationException("Operation identifier has already been used.");
+            await tx.CommitAsync(); return previous.EntryId;
+        }
+        decimal applied = await db.ExecuteScalarAsync<decimal>("SELECT COALESCE(SUM(Amount),0) FROM dbo.FineLedgerEntries WITH(UPDLOCK,HOLDLOCK) WHERE FineId=@FineId", input, tx);
+        if (input.Amount > fine.Amount - applied) throw new InvalidOperationException("Amount exceeds the outstanding balance.");
+        int id = await db.QuerySingleAsync<int>("""
+            INSERT dbo.FineLedgerEntries(FineId,OperationId,Kind,Amount,Reason,ActorUserId) OUTPUT INSERTED.EntryId
+            VALUES(@FineId,@OperationId,@kind,@Amount,@reason,@UserId);
+            """, new { input.FineId, input.OperationId, kind, input.Amount, reason, actor.UserId }, tx);
+        var action = input.Kind == FineEntryKind.Payment ? AuditAction.FinePayment : AuditAction.FineWaiver;
+        await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, action, id));
+        await NotifyAsync(db, tx, fine.StudentId, action.ToString(), id);
+        await tx.CommitAsync(); return id;
+    }
+    public async Task<IReadOnlyList<StudentNotificationRow>> GetNotificationsAsync(int page = 1, int pageSize = 25)
+    {
+        ValidateFinePage(page, pageSize);
+        var actor = Actor;
+        await using var db = FineFactory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        int own = await OwnStudentAsync(db, tx, actor);
+        var rows = (await db.QueryAsync<StudentNotificationRow>("""
+            SELECT NotificationId,Kind,EntityId,CreatedAt,ReadAt FROM dbo.StudentNotifications WHERE StudentId=@own
+            ORDER BY NotificationId DESC OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY;
+            """, new { own, offset = (page - 1) * pageSize, pageSize }, tx)).ToList();
+        await tx.CommitAsync(); return rows;
+    }
+    public async Task<int> GetUnreadNotificationCountAsync()
+    {
+        var actor = Actor;
+        await using var db = FineFactory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        int own = await OwnStudentAsync(db, tx, actor);
+        int count = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.StudentNotifications WHERE StudentId=@own AND ReadAt IS NULL", new { own }, tx);
+        await tx.CommitAsync(); return count;
+    }
+    public Task MarkNotificationReadAsync(int notificationId) => MarkReadAsync(notificationId);
+    public Task MarkAllNotificationsReadAsync() => MarkReadAsync(null);
+    private async Task MarkReadAsync(int? notificationId)
+    {
+        var actor = Actor;
+        await using var db = FineFactory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        int own = await OwnStudentAsync(db, tx, actor);
+        if (notificationId.HasValue && await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.StudentNotifications WHERE StudentId=@own AND NotificationId=@notificationId", new { own, notificationId }, tx) != 1)
+            throw new InvalidOperationException("Notification unavailable.");
+        await db.ExecuteAsync("UPDATE dbo.StudentNotifications SET ReadAt=SYSUTCDATETIME() WHERE StudentId=@own AND (@notificationId IS NULL OR NotificationId=@notificationId) AND ReadAt IS NULL", new { own, notificationId }, tx);
+        await tx.CommitAsync();
     }
 }

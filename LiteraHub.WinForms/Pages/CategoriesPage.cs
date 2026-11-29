@@ -179,7 +179,7 @@ public sealed class CategoriesPage : ThemedUserControl
 
     private bool _loadStarted;
     private bool _loadingData;
-    private bool _working;
+    private bool _working = false;
     private bool _compact;
     private bool _layoutInitialized;
     private bool _hasLoadedData;
