@@ -26,6 +26,7 @@ internal static class Migrations
         new Migration(18, "Add transactional book requests and reservations", V18()),
         new Migration(19, "Add renewal requests and FIFO queue indexing", V19()),
         new Migration(20, "Add fine policy snapshots, ledger and student notifications", V20()),
+        new Migration(21, "Add deadline-specific circulation reminders", V21()),
     };
 
     private static string Index(string name, string table, string columns) =>
@@ -741,6 +742,35 @@ internal static class Migrations
         CROSS JOIN (VALUES(N'BorrowReturnRecordPayment'),(N'BorrowReturnWaiveFine')) p(PermissionKey)
         WHERE r.IsSystem=1 AND (r.Name=N'Admin' OR (r.Name=N'Librarian' AND p.PermissionKey=N'BorrowReturnRecordPayment'))
           AND NOT EXISTS(SELECT 1 FROM dbo.RolePermissions x WHERE x.RoleId=r.RoleId AND x.PermissionKey=p.PermissionKey);
+        """
+    };
+    private static string[] V21() => new[]
+    {
+        """
+        ALTER TABLE dbo.StudentNotifications ADD DeadlineDate DATE NULL;
+        """,
+        """
+        ALTER TABLE dbo.StudentNotifications DROP CONSTRAINT UQ_StudentNotifications_Event;
+        ALTER TABLE dbo.StudentNotifications ADD CONSTRAINT UQ_StudentNotifications_Event
+            UNIQUE(StudentId,Kind,EntityId,DeadlineDate);
+        """,
+        """
+        DECLARE @kindCheck sysname;
+        SELECT @kindCheck=name FROM sys.check_constraints
+        WHERE parent_object_id=OBJECT_ID(N'dbo.StudentNotifications')
+          AND definition LIKE N'%ReservationApproved%' AND definition LIKE N'%FineWaiver%';
+        IF @kindCheck IS NULL THROW 51021, 'Notification kind constraint not found.', 1;
+        DECLARE @drop nvarchar(max)=N'ALTER TABLE dbo.StudentNotifications DROP CONSTRAINT '+QUOTENAME(@kindCheck);
+        EXEC sys.sp_executesql @drop;
+        ALTER TABLE dbo.StudentNotifications ADD CONSTRAINT CK_StudentNotifications_Kind CHECK (
+          Kind IN(N'ReservationApproved',N'ReservationPickedUp',N'RequestRejected',N'RequestExpired',N'RequestCancelled',N'RenewalApproved',N'RenewalRejected',N'RenewalCancelled',N'FineAssessed',N'FinePayment',N'FineWaiver',N'LoanDueSoon',N'LoanOverdue',N'PickupDueSoon'));
+        ALTER TABLE dbo.StudentNotifications ADD CONSTRAINT CK_StudentNotifications_Deadline CHECK (
+          (Kind IN(N'LoanDueSoon',N'LoanOverdue',N'PickupDueSoon') AND DeadlineDate IS NOT NULL)
+          OR (Kind NOT IN(N'LoanDueSoon',N'LoanOverdue',N'PickupDueSoon') AND DeadlineDate IS NULL));
+        """,
+        """
+        INSERT dbo.Settings(SettingKey,SettingValue) SELECT N'AutoAllocateReservations',N'0'
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.Settings WHERE SettingKey=N'AutoAllocateReservations');
         """
     };
 }

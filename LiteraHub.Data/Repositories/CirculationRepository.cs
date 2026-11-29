@@ -7,7 +7,7 @@ using LiteraHub.Core.Security;
 
 namespace LiteraHub.Data.Repositories;
 
-public sealed class CirculationRepository(IDbConnectionFactory factory, ISessionContext session) : ICirculationRepository, IBookRequestRepository, IRenewalRepository, IFineRepository, IStudentNotificationRepository
+public sealed class CirculationRepository(IDbConnectionFactory factory, ISessionContext session) : ICirculationRepository, IBookRequestRepository, IRenewalRepository, IFineRepository, IStudentNotificationRepository, ICirculationMaintenanceRepository
 {
     private IDbConnectionFactory FineFactory => factory;
     private UserSession Actor => session.Current ?? throw new UnauthorizedAccessException("Sign in first.");
@@ -617,7 +617,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
         int own = await OwnStudentAsync(db, tx, actor);
         var rows = (await db.QueryAsync<StudentNotificationRow>("""
-            SELECT NotificationId,Kind,EntityId,CreatedAt,ReadAt FROM dbo.StudentNotifications WHERE StudentId=@own
+            SELECT NotificationId,Kind,EntityId,CreatedAt,ReadAt,DeadlineDate FROM dbo.StudentNotifications WHERE StudentId=@own
             ORDER BY NotificationId DESC OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY;
             """, new { own, offset = (page - 1) * pageSize, pageSize }, tx)).ToList();
         await tx.CommitAsync(); return rows;
@@ -643,5 +643,122 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
             throw new InvalidOperationException("Notification unavailable.");
         await db.ExecuteAsync("UPDATE dbo.StudentNotifications SET ReadAt=SYSUTCDATETIME() WHERE StudentId=@own AND (@notificationId IS NULL OR NotificationId=@notificationId) AND ReadAt IS NULL", new { own, notificationId }, tx);
         await tx.CommitAsync();
+    }
+
+    // A bounded pass, callable only by staff with live Borrow and View grants.
+    // Expiration and allocation are separate transactions: a failed allocation never undoes an expiry.
+    public async Task<CirculationMaintenanceResult> RunMaintenanceAsync(bool? allocate = null, int batchSize = 50,
+        CancellationToken cancellationToken = default)
+    {
+        if (batchSize is < 1 or > 200) throw new ArgumentOutOfRangeException(nameof(batchSize));
+        var actor = Actor;
+        void CheckSession()
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (session.Current != actor) throw new UnauthorizedAccessException("Maintenance session changed.");
+        }
+        CheckSession();
+        int[] expiredIds;
+        bool autoAllocate;
+        await using (var db = factory.CreateConnection())
+        {
+            await db.OpenAsync(cancellationToken);
+            await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+            await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+            string? setting = await db.QuerySingleOrDefaultAsync<string>(
+                "SELECT SettingValue FROM dbo.Settings WHERE SettingKey=N'AutoAllocateReservations'", transaction: tx);
+            autoAllocate = allocate ?? (setting == "1");
+            expiredIds = (await db.QueryAsync<int>("""
+                SELECT TOP (@batchSize) RequestId FROM dbo.BookRequests
+                WHERE (Status=N'Pending' AND PendingUntil<=SYSUTCDATETIME())
+                   OR (Status=N'Ready' AND PickupUntil<=SYSUTCDATETIME())
+                ORDER BY CASE WHEN Status=N'Ready' THEN 0 ELSE 1 END,RequestId;
+                """, new { batchSize }, tx)).ToArray();
+            await tx.CommitAsync(cancellationToken);
+        }
+        int expired = 0, allocated = 0, deferred = 0;
+        foreach (int id in expiredIds)
+        {
+            CheckSession();
+            try { await ExpireRequestAsync(id); expired++; }
+            catch (InvalidOperationException) { deferred++; }
+        }
+        if (autoAllocate)
+        {
+            // Find eligible queue heads, not arbitrary pending rows. Approval rechecks all rules
+            // and the FIFO head under its own locks, so concurrent passes cannot reserve twice.
+            int[] heads;
+            CheckSession();
+            await using (var db = factory.CreateConnection())
+            {
+                await db.OpenAsync(cancellationToken);
+                await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+                await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+                int maxLoans = await RequestSettingAsync(db, tx, "MaxActiveLoans", 1000);
+                DateTime today = await TodayAsync(db, tx);
+                bool blockFines = await ReadFineBlockAsync(db, tx);
+                // One head per book per pass. Subsequent passes can allocate additional copies.
+                heads = (await db.QueryAsync<int>("""
+                    WITH Eligible AS (
+                        SELECT r.RequestId,r.BookId,r.SubmittedAt,
+                            ROW_NUMBER() OVER(PARTITION BY r.BookId ORDER BY r.SubmittedAt,r.RequestId) AS QueueRank
+                        FROM dbo.BookRequests r JOIN dbo.Students s ON s.StudentId=r.StudentId
+                        JOIN dbo.Books b ON b.BookId=r.BookId JOIN dbo.BookStatuses bs ON bs.StatusId=b.StatusId
+                        WHERE r.Status=N'Pending' AND r.PendingUntil>SYSUTCDATETIME() AND s.IsActive=1
+                          AND b.IsActive=1 AND b.AvailableCopies>0 AND bs.IsActive=1 AND bs.IsBorrowable=1
+                          AND EXISTS(SELECT 1 FROM dbo.Users u JOIN dbo.Roles role ON role.RoleId=u.RoleId
+                              WHERE u.StudentId=s.StudentId AND u.IsActive=1 AND u.MustChangePassword=0
+                                AND role.Name=N'Borrower' AND role.IsSystem=1 AND role.IsActive=1 AND u.IsSystemOwner=0)
+                          AND NOT EXISTS(SELECT 1 FROM dbo.BorrowReturns l WHERE l.StudentId=s.StudentId AND l.Status=N'Borrowed'
+                              AND (l.BookId=r.BookId OR l.DueDate<@today))
+                          AND (SELECT COUNT(*) FROM dbo.BorrowReturns l WHERE l.StudentId=s.StudentId AND l.Status=N'Borrowed')<@maxLoans
+                          AND (@blockFines=0 OR NOT EXISTS(SELECT 1 FROM dbo.FineAssessments f
+                              JOIN dbo.BorrowReturns fl ON fl.BorrowId=f.BorrowId WHERE fl.StudentId=s.StudentId
+                              AND f.Amount>COALESCE((SELECT SUM(e.Amount) FROM dbo.FineLedgerEntries e WHERE e.FineId=f.FineId),0)))
+                    )
+                    SELECT TOP (@batchSize) RequestId FROM Eligible WHERE QueueRank=1 ORDER BY SubmittedAt,RequestId;
+                    """, new { batchSize, maxLoans, today, blockFines }, tx)).ToArray();
+                await tx.CommitAsync(cancellationToken);
+            }
+            foreach (int id in heads)
+            {
+                CheckSession();
+                try { await ApproveRequestAsync(id); allocated++; }
+                catch (InvalidOperationException) { deferred++; }
+            }
+        }
+        CheckSession();
+        int reminders;
+        await using (var db = factory.CreateConnection())
+        {
+            await db.OpenAsync(cancellationToken);
+            await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+            await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+            DateTime today = await TodayAsync(db, tx);
+            // One due-soon and one overdue notification per actual due date (including after renewal).
+            // Fixed provisional reminder windows: two calendar days for loans, 24 hours for pickup.
+            reminders = await db.ExecuteAsync("""
+                WITH Candidates AS (
+                    SELECT l.StudentId,CASE WHEN l.DueDate<@today THEN N'LoanOverdue' ELSE N'LoanDueSoon' END Kind,
+                        l.BorrowId EntityId,l.DueDate DeadlineDate
+                    FROM dbo.BorrowReturns l WHERE l.Status=N'Borrowed' AND l.DueDate<=DATEADD(day,2,@today)
+                    UNION ALL
+                    SELECT r.StudentId,N'PickupDueSoon',r.RequestId,CONVERT(date,DATEADD(hour,8,r.PickupUntil))
+                    FROM dbo.BookRequests r WHERE r.Status=N'Ready' AND r.PickupUntil>SYSUTCDATETIME()
+                        AND r.PickupUntil<=DATEADD(hour,24,SYSUTCDATETIME())
+                )
+                INSERT dbo.StudentNotifications(StudentId,Kind,EntityId,DeadlineDate)
+                SELECT TOP (@batchSize) c.StudentId,c.Kind,c.EntityId,c.DeadlineDate FROM Candidates c
+                WHERE EXISTS(SELECT 1 FROM dbo.Students s JOIN dbo.Users u ON u.StudentId=s.StudentId
+                    JOIN dbo.Roles r ON r.RoleId=u.RoleId WHERE s.StudentId=c.StudentId AND s.IsActive=1
+                    AND u.IsActive=1 AND u.MustChangePassword=0 AND u.IsSystemOwner=0
+                    AND r.Name=N'Borrower' AND r.IsSystem=1 AND r.IsActive=1)
+                AND NOT EXISTS(SELECT 1 FROM dbo.StudentNotifications n WITH(UPDLOCK,HOLDLOCK)
+                    WHERE n.StudentId=c.StudentId AND n.Kind=c.Kind AND n.EntityId=c.EntityId AND n.DeadlineDate=c.DeadlineDate)
+                ORDER BY c.DeadlineDate,c.StudentId,c.Kind,c.EntityId;
+                """, new { today, batchSize }, tx);
+            await tx.CommitAsync(cancellationToken);
+        }
+        return new(expired, allocated, reminders, deferred);
     }
 }

@@ -140,7 +140,9 @@ public sealed class StudentRepository : IStudentRepository
             WHERE s.StudentId = @StudentId
               AND NOT EXISTS (SELECT 1 FROM dbo.BorrowReturns AS br WHERE br.StudentId = s.StudentId)
               AND NOT EXISTS (SELECT 1 FROM dbo.Users AS u WHERE u.StudentId = s.StudentId)
-              AND NOT EXISTS (SELECT 1 FROM dbo.StudentRegistrations AS reg WHERE reg.StudentId=s.StudentId);
+              AND NOT EXISTS (SELECT 1 FROM dbo.StudentRegistrations AS reg WHERE reg.StudentId=s.StudentId)
+              AND NOT EXISTS (SELECT 1 FROM dbo.BookRequests AS req WHERE req.StudentId=s.StudentId)
+              AND NOT EXISTS (SELECT 1 FROM dbo.StudentNotifications AS n WHERE n.StudentId=s.StudentId);
             """;
         int affected = await conn.ExecuteAsync(sql, new { StudentId = studentId }, tx);
         if (affected > 0)

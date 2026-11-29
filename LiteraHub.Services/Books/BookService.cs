@@ -174,6 +174,10 @@ public sealed class BookService : IBookService
                 ? ServiceResult.Ok()
                 : ServiceResult.Fail("Book not found.");
         }
+        catch (InvalidOperationException ex)
+        {
+            return ServiceResult.Fail(ex.Message);
+        }
         catch (DbException)
         {
             return ServiceResult.Fail(
@@ -197,7 +201,7 @@ public sealed class BookService : IBookService
                 ? ServiceResult.Ok()
                 : ServiceResult.Fail(
                     "The book cannot be permanently deleted. " +
-                    "It may have borrowing history or no longer exist.");
+                    "It may have borrowing or request history, or no longer exist.");
         }
         catch (DbException)
         {

@@ -241,12 +241,18 @@ public sealed class BookRepository : IBookRepository
                 """,
                 new { BookId = bookId }, tx);
 
-            if (input.TotalCopies < activeLoans ||
-                input.AvailableCopies > input.TotalCopies - activeLoans)
-            {
-                throw new InvalidOperationException(
-                    "Copy counts conflict with active loans.");
-            }
+            int reserved = await conn.ExecuteScalarAsync<int>("""
+                SELECT COUNT(*) FROM dbo.BookRequests WITH (UPDLOCK,HOLDLOCK)
+                WHERE BookId=@BookId AND Status=N'Ready';
+                """, new { BookId = bookId }, tx);
+            long committed = (long)activeLoans + reserved;
+            if (input.TotalCopies < committed ||
+                input.AvailableCopies > input.TotalCopies - committed)
+                throw new InvalidOperationException("Copy counts conflict with active loans or reservations.");
+            if (reserved > 0 && await conn.ExecuteScalarAsync<int>("""
+                SELECT COUNT(*) FROM dbo.BookStatuses WHERE StatusId=@StatusId AND IsActive=1 AND IsBorrowable=1;
+                """, new { input.StatusId }, tx) != 1)
+                throw new InvalidOperationException("Release active reservations before changing the book to a non-borrowable condition.");
 
             // Preserve the exact value entered by the user, including 0.
             int available = input.AvailableCopies;
@@ -314,6 +320,13 @@ public sealed class BookRepository : IBookRepository
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
 
+        if (!isActive)
+        {
+            // Serialize against reservation approval before checking current reservations.
+            await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.Books WITH (UPDLOCK,HOLDLOCK) WHERE BookId=@BookId", new { BookId = bookId }, tx);
+            if (await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BookRequests WITH (UPDLOCK,HOLDLOCK) WHERE BookId=@BookId AND Status=N'Ready'", new { BookId = bookId }, tx) > 0)
+                throw new InvalidOperationException("Release active reservations before archiving this book.");
+        }
         int affected = await conn.ExecuteAsync(
             """
             UPDATE dbo.Books
@@ -354,9 +367,8 @@ public sealed class BookRepository : IBookRepository
 
             int references = await conn.ExecuteScalarAsync<int>(
                 """
-                SELECT COUNT(*)
-                FROM dbo.BorrowReturns
-                WHERE BookId = @BookId;
+                SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.BorrowReturns WHERE BookId=@BookId)
+                    OR EXISTS (SELECT 1 FROM dbo.BookRequests WHERE BookId=@BookId) THEN 1 ELSE 0 END;
                 """,
                 new { BookId = bookId }, tx);
 
@@ -384,7 +396,7 @@ public sealed class BookRepository : IBookRepository
                       SELECT 1
                       FROM dbo.BorrowReturns
                       WHERE BookId = @BookId
-                  );
+                  ) AND NOT EXISTS (SELECT 1 FROM dbo.BookRequests WHERE BookId=@BookId);
                 """,
                 new { BookId = bookId }, tx);
 
