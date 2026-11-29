@@ -141,6 +141,7 @@ public sealed class BookEditorPage : ThemedUserControl
     private IPermissionService? _permissions;
     private bool _statusesLoaded;
     private int[] _statusIds = Array.Empty<int>();
+    private bool[] _statusBorrowable = Array.Empty<bool>();
     private string? _coverPath;
     public event EventHandler? Saved;
 
@@ -251,6 +252,7 @@ public sealed class BookEditorPage : ThemedUserControl
                 .OrderBy(x => x.Name).ToArray();
 
             _statusIds = options.Select(x => x.Id).ToArray();
+            _statusBorrowable = options.Select(x => x.IsBorrowable).ToArray();
             if (options.Length == 0)
             {
                 _detailsHeader.SubtitleText = "No active book statuses are available.";
@@ -268,7 +270,7 @@ public sealed class BookEditorPage : ThemedUserControl
             replacement.MouseWheel += HandleWheel;
             previous.Dispose();
             replacement.ApplyTheme();
-            replacement.SelectedIndexChanged += (_, _) => RefreshValidationCaptions();
+            replacement.SelectedIndexChanged += (_, _) => { SyncInventory(); RefreshValidationCaptions(); };
             replacement.Enabled = _editing;
             _statusesLoaded = true;
             // Default only new books to a Good condition; never override edits.
@@ -280,6 +282,7 @@ public sealed class BookEditorPage : ThemedUserControl
                 if (goodIndex >= 0)
                     _condition.SelectedIndex = goodIndex;
             }
+            SyncInventory();
             ArrangeForm();
 
             if (_existing is not null)
@@ -724,6 +727,12 @@ public sealed class BookEditorPage : ThemedUserControl
 
         BuildLayout();
         PopulateExistingBook();
+        if (existing is null)
+        {
+            _available.Visible = false;
+            _availableLabel.Visible = false;
+            _available.TabStop = false;
+        }
         if (existing is not null)
             CreateViewValues();
         WireEvents();
@@ -935,11 +944,20 @@ public sealed class BookEditorPage : ThemedUserControl
             int maximumAvailable = Math.Max(
                 0, _total.Value - _reservedCopies);
             _available.Maximum = maximumAvailable;
+            if (_existing is null)
+                _available.Value = InitialAvailability();
         }
         finally
         {
             _syncingInventory = false;
         }
+    }
+
+    private int InitialAvailability()
+    {
+        int index = _condition.SelectedIndex;
+        return _statusesLoaded && index >= 0 && index < _statusBorrowable.Length && _statusBorrowable[index]
+            ? _total.Value : 0;
     }
 
     private void ArrangeForm()
@@ -1036,7 +1054,13 @@ public sealed class BookEditorPage : ThemedUserControl
 
         w = Math.Max(1, inventoryWidth - 2 * pad);
         // Keep the numeric captions readable in compact columns.
-        if (w >= 250)
+        if (_existing is null)
+        {
+            _availableLabel.Visible = false;
+            _available.Visible = false;
+            Field(_totalLabel, _total, pad, ref c, w, 40, labelGap, fieldGap);
+        }
+        else if (w >= 250)
         {
             int numberWidth = (w - 12) / 2;
             int otherY = c;
@@ -1266,6 +1290,8 @@ public sealed class BookEditorPage : ThemedUserControl
             return;
         }
 
+        if (_existing is null) SyncInventory();
+
         // Numeric controls already clamp invalid input. Keep the existing
         // reserved-copy protection and explicitly verify it before saving.
         if (_total.Value < _reservedCopies || _available.Value < 0 ||
@@ -1283,7 +1309,7 @@ public sealed class BookEditorPage : ThemedUserControl
             SelectedCategoryId,
             _statusIds[_condition.SelectedIndex],
             _total.Value,
-            _available.Value,
+            _existing is null ? InitialAvailability() : _available.Value,
             _coverPath,
             _authors.SelectedAuthorIds,
             _authors.SelectedPendingAuthorNames);
