@@ -442,7 +442,7 @@ public sealed class BooksPage : ThemedUserControl
 
         AddColumn(
             "Copies", "Available",
-            nameof(Book.AvailableCopies), 12, 105);
+            nameof(Book.LendableCopies), 12, 105);
 
         AddColumn(
             "Condition", "Condition",
@@ -936,8 +936,8 @@ public sealed class BooksPage : ThemedUserControl
 
         filtered = _filter.AvailabilityIndex switch
         {
-            1 => filtered.Where(b => b.AvailableCopies > 0).ToList(),
-            2 => filtered.Where(b => b.AvailableCopies == 0).ToList(),
+            1 => filtered.Where(b => b.LendableCopies > 0).ToList(),
+            2 => filtered.Where(b => b.LendableCopies == 0).ToList(),
             _ => filtered
         };
 
@@ -1214,13 +1214,13 @@ public sealed class BooksPage : ThemedUserControl
         _moduleCards.Add("Total Book Titles", FontAwesome.Sharp.IconChar.Book, CanManage ? (Action)(() => { _filter.SetStatusIndex(0); _filter.SetAvailabilityIndex(0); }) : null);
         _moduleCards.Add("Available Copies", FontAwesome.Sharp.IconChar.Book, CanManage ? (Action)(() => _filter.SetAvailabilityIndex(_filter.AvailabilityIndex == 1 ? 0 : 1)) : null);
         _moduleCards.Add("Active Titles", FontAwesome.Sharp.IconChar.CheckCircle, CanManage ? (Action)(() => _filter.SetStatusIndex(_filter.StatusIndex == 1 ? 0 : 1)) : null);
-        _moduleCards.Add("Out-of-Stock Titles", FontAwesome.Sharp.IconChar.Archive, CanManage ? (Action)(() => _filter.SetAvailabilityIndex(_filter.AvailabilityIndex == 2 ? 0 : 2)) : null);
+        _moduleCards.Add("Unavailable Titles", FontAwesome.Sharp.IconChar.Archive, CanManage ? (Action)(() => _filter.SetAvailabilityIndex(_filter.AvailabilityIndex == 2 ? 0 : 2)) : null);
         _filter.SelectionChanged += (_, _) => SyncSummarySelection();
     }
 
     private void UpdateSummaryCards()
     {
-        _moduleCards.SetValues(_allBooks.Count, _allBooks.Sum(x => (long)x.AvailableCopies), _allBooks.Count(x => x.IsActive), _allBooks.Count(x => x.AvailableCopies == 0));
+        _moduleCards.SetValues(_allBooks.Count, _allBooks.Sum(x => (long)x.LendableCopies), _allBooks.Count(x => x.IsActive), _allBooks.Count(x => x.LendableCopies == 0));
         SyncSummarySelection();
     }
 

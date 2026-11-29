@@ -19,6 +19,8 @@ public sealed class Book
     public string StatusName { get; set; } = "";
     public int TotalCopies { get; set; }
     public int AvailableCopies { get; set; }
+    public bool ConditionAllowsBorrowing { get; set; }
+    public int LendableCopies => IsActive && ConditionAllowsBorrowing ? AvailableCopies : 0;
     public string? CoverPath { get; set; }
     public bool IsActive { get; set; }
     public DateTime CreatedAt { get; set; }

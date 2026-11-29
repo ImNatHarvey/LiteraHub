@@ -19,6 +19,7 @@ public sealed class BookRepository : IBookRepository
             b.BookId, b.Isbn, b.Title, b.Description,
             b.CategoryId, c.Name AS CategoryName,
             b.StatusId, s.Name AS StatusName,
+            CAST(CASE WHEN s.IsActive=1 AND s.IsBorrowable=1 THEN 1 ELSE 0 END AS bit) AS ConditionAllowsBorrowing,
             b.TotalCopies, b.AvailableCopies,
             b.CoverPath, b.IsActive, b.CreatedAt,
             COALESCE((
