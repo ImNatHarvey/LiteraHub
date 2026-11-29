@@ -14,4 +14,5 @@ public sealed class BookRequestRow
     public DateTime? ReviewedAt { get; set; }
     public DateTime? ClosedAt { get; set; }
     public int? BorrowId { get; set; }
+    public int? CopyId { get; set; }
 }

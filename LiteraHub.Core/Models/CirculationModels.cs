@@ -3,8 +3,9 @@
 public enum LoanStatus { Borrowed, DueToday, Overdue, Returned }
 public enum LoanSort { Newest, Oldest, DueDate, StudentName, Title }
 
-public sealed record IssueLoanInput(int StudentId, int BookId, string? Remarks = null);
-public sealed record ReturnLoanInput(int BorrowId, int ConditionStatusId, string? Remarks = null);
+public sealed record IssueLoanInput(int StudentId, int BookId, string? Remarks = null,
+    int? CopyId = null, byte[]? ExpectedCopyRevision = null, bool ConditionalAcknowledged = false);
+public sealed record ReturnLoanInput(int BorrowId, int ConditionStatusId, string? Remarks = null, string? DefectNotes = null);
 public sealed record LoanQuery(string? Search = null, LoanStatus? Status = null,
     DateTime? BorrowDate = null, DateTime? ReturnDate = null, int Page = 1, int PageSize = 25,
     LoanSort Sort = LoanSort.Newest);
@@ -24,6 +25,13 @@ public sealed class LoanRow
     public string? Remarks { get; set; }
     public string? ReturnRemarks { get; set; }
     public string? ReturnCondition { get; set; }
+    public int? CopyId { get; set; }
+    public string? IssueCondition { get; set; }
+    public string? IssueDefectNotes { get; set; }
+    public string? ReturnDefectNotes { get; set; }
+    public bool IssueConditionProvisional { get; set; }
+    public DateTime? ConditionalAcknowledgedAt { get; set; }
+    public string CopyNumber => CopyId is int id ? $"CPY-{id:D8}" : "Legacy — not recorded";
     public int? CreatedByUserId { get; set; }
     public int? ReturnedByUserId { get; set; }
     public DateTime? ReturnedAt { get; set; }

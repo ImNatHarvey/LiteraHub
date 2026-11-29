@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using FontAwesome.Sharp;
+using LiteraHub.Core.Models;
 using LiteraHub.WinForms.Controls;
 using LiteraHub.WinForms.Theming;
 
@@ -25,7 +26,7 @@ internal sealed class LoanEditorPage : ThemedUserControl
     public event EventHandler? BackRequested;
     public LoanEditorPage(string title, string subtitle)
     {
-        _isBorrow = title == "Borrow Book";
+        _isBorrow = title is "Borrow Book" or "Select Physical Copy";
         _isDetails = title == "Loan Details";
         _isReturn = title == "Return Book";
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(16) };
@@ -79,9 +80,17 @@ internal sealed class LoanEditorPage : ThemedUserControl
             panel.RowStyles.Add(new RowStyle(SizeType.Absolute, _isDetails ? 21 : 25)); panel.Controls.Add(new Label { Text = field.Label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, row++);
             int height = field.Label.Contains("Remarks") ? (_isDetails ? 58 : 70) : (_isDetails ? 34 : 40);
             panel.RowStyles.Add(new RowStyle(SizeType.Absolute, height + 6));
-            var value = new Label { Text = field.Value, Dock = DockStyle.Fill, Padding = new Padding(12, 7, 12, 7), Margin = new Padding(0, 0, 0, 6), AutoEllipsis = true, Tag = "value" };
-            value.Paint += (_, e) => { using var pen = new Pen(Theme.Colors.Border); e.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, value.Width - 1), Math.Max(0, value.Height - 1)); };
-            panel.Controls.Add(value, 0, row++);
+            if (field.Label.Contains("Remarks") || field.Label.Contains("Defects"))
+            {
+                var notes = new ThemedTextField { Text = field.Value, ReadOnly = true, Multiline = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 6) };
+                panel.Controls.Add(notes, 0, row++);
+            }
+            else
+            {
+                var value = new Label { Text = field.Value, Dock = DockStyle.Fill, Padding = new Padding(12, 7, 12, 7), Margin = new Padding(0, 0, 0, 6), AutoEllipsis = true, Tag = "value" };
+                value.Paint += (_, e) => { using var pen = new Pen(Theme.Colors.Border); e.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, value.Width - 1), Math.Max(0, value.Height - 1)); };
+                panel.Controls.Add(value, 0, row++);
+            }
         }
         AddSection(heading, icon, panel, panel.RowStyles.Cast<RowStyle>().Sum(s => (int)s.Height));
     }
@@ -93,6 +102,52 @@ internal sealed class LoanEditorPage : ThemedUserControl
         IEnumerable<(int Id, string Title, string Subtitle, int? Available)> options)
     {
         var picker = new LoanPicker(options); AddSection(heading, icon, picker, 175); return picker;
+    }
+    public CheckBox AddCopyVerification(LoanPicker picker, IReadOnlyList<PhysicalBookCopy> copies)
+    {
+        var panel = new TableLayoutPanel { ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+        var info = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Text = "Select the exact physical Copy ID to continue." };
+        var notes = new ThemedTextField { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, Margin = Padding.Empty };
+        var verify = new CheckBox { Dock = DockStyle.Fill, AutoSize = false, Text = "I verified the physical Copy ID and disclosed the recorded condition and defects to the student.", Enabled = false };
+        panel.Controls.Add(info, 0, 0);
+        panel.Controls.Add(new Label { Text = "Recorded Defects", Dock = DockStyle.Fill }, 0, 1);
+        panel.Controls.Add(notes, 0, 2); panel.Controls.Add(verify, 0, 3);
+        void UpdateCopy()
+        {
+            var selected = copies.FirstOrDefault(c => c.CopyId == picker.SelectedId);
+            verify.Checked = false; verify.Enabled = selected is not null;
+            info.Text = selected is null ? "Select the exact physical Copy ID to continue." :
+                selected.CopyNumber + " · " + selected.Condition + " · " + selected.Eligibility +
+                (selected.IsProvisional ? "\nLegacy provisional record — verify the actual copy before issuing." : "");
+            notes.Text = selected?.DefectNotes ?? "No defects recorded. Inspect the actual copy.";
+            verify.Text = selected?.Eligibility == "Conditional"
+                ? "I disclosed the defects, confirmed this copy is safe to lend, and the student agrees to borrow it."
+                : "I verified the physical Copy ID and disclosed the recorded condition and defects to the student.";
+            UpdateAction();
+        }
+        picker.ChoiceChanged += (_, _) => UpdateCopy();
+        verify.CheckedChanged += (_, _) => UpdateAction();
+        AddSection("Condition & Acknowledgment", IconChar.CheckCircle, panel, 300); UpdateCopy();
+        return verify;
+    }
+    public (ThemedTextField Remarks, ThemedTextField Defects) AddReturnNotes()
+    {
+        var panel = new TableLayoutPanel { ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 25)); panel.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 25)); panel.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        var remarks = new ThemedTextField { Multiline = true, MaxLength = 500, Dock = DockStyle.Fill };
+        var defects = new ThemedTextField { Multiline = true, MaxLength = 500, Dock = DockStyle.Fill };
+        panel.Controls.Add(new Label { Text = "Return Remarks (Optional)", Dock = DockStyle.Fill }, 0, 0);
+        panel.Controls.Add(remarks, 0, 1);
+        panel.Controls.Add(new Label { Text = "Observed Defects (Optional)", Dock = DockStyle.Fill }, 0, 2);
+        panel.Controls.Add(defects, 0, 3);
+        AddSection("Return Information", IconChar.Book, panel, 245); return (remarks, defects);
     }
     public ThemedTextField AddRemarks()
     {
@@ -129,7 +184,7 @@ internal sealed class LoanEditorPage : ThemedUserControl
                         if ((_isBorrow || _isDetails || _isReturn) && cols == 2 && row.Length == 1) w = width;
                         item.Card.SetBounds(j * (cardWidth + gap), y, w, rowHeight);
                         int top = item.Card.ArrangeHeading(w, 16);
-                        bool expandContent = _isBorrow || (_isReturn && item.Content is LoanPicker or ThemedTextField);
+                        bool expandContent = _isBorrow || (_isReturn && item.Content is LoanPicker or ThemedTextField or TableLayoutPanel);
                         item.Content.SetBounds(16, top, Math.Max(1, w - 32), expandContent ? Math.Max(item.Height, rowHeight - top - 16) : item.Height);
                     }
                     y += rowHeight + gap;
@@ -195,6 +250,11 @@ internal sealed class LoanPicker : ThemedUserControl
         _options.CellPainting += PaintChoice;
         _options.KeyDown += (_, e) => { if ((e.KeyCode is Keys.Enter or Keys.Space) && _options.CurrentRow?.DataBoundItem is Choice choice) { SelectChoice(choice); e.Handled = true; e.SuppressKeyPress = true; } };
         RefreshOptions(); ApplyTheme();
+    }
+    public void SelectId(int id)
+    {
+        var choice = _all.FirstOrDefault(x => x.Id == id);
+        if (choice is not null) SelectChoice(choice);
     }
     private void SelectChoice(Choice choice)
     {

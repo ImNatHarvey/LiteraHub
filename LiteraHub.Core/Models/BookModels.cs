@@ -20,6 +20,11 @@ public sealed class Book
     public int TotalCopies { get; set; }
     public int AvailableCopies { get; set; }
     public bool ConditionAllowsBorrowing { get; set; }
+    public int ConditionalCopies { get; set; }
+    public bool ConditionalLendingEnabled { get; set; }
+    public int ConditionalLendableCopies => IsActive && ConditionalLendingEnabled ? ConditionalCopies : 0;
+    public int UnassessedCopies { get; set; }
+    public int ProvisionalCopies { get; set; }
     public int LendableCopies => IsActive && ConditionAllowsBorrowing ? AvailableCopies : 0;
     public string? CoverPath { get; set; }
     public bool IsActive { get; set; }

@@ -15,7 +15,7 @@ public sealed class ThemedBooksFilterSort : IconButton
     private Form? _popup;
     private readonly List<string> _categories = new();
     // Keep the original Good/Damaged indexes stable; append new classifications.
-    private static readonly string[] ConditionNames = { "All Conditions", "Good", "Damaged", "Fair", "Poor", "Unusable" };
+    private static readonly string[] ConditionNames = { "All Conditions", "Good", "Damaged", "Fair", "Poor", "Unusable", "Mixed", "Unassessed" };
     public string GetConditionName() => ConditionNames[Math.Clamp(ConditionIndex, 0, ConditionNames.Length - 1)];
     public int StatusIndex { get; private set; }
     public int CategoryIndex { get; private set; }

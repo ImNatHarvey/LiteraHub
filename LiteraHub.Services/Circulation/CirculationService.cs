@@ -7,6 +7,11 @@ namespace LiteraHub.Services.Circulation;
 // The repository independently revalidates live authorization inside each transaction.
 public sealed class CirculationService(ICirculationRepository repository, IPermissionService permissions)
 {
+    public Task<IReadOnlyList<PhysicalBookCopy>> GetIssueCopiesAsync(int bookId)
+    {
+        permissions.Demand(RolePermission.BorrowReturnBorrow);
+        return repository.GetIssueCopiesAsync(bookId);
+    }
     public Task<int> IssueAsync(IssueLoanInput input)
     {
         permissions.Demand(RolePermission.BorrowReturnBorrow);

@@ -28,6 +28,7 @@ internal static class Migrations
         new Migration(20, "Add fine policy snapshots, ledger and student notifications", V20()),
         new Migration(21, "Add deadline-specific circulation reminders", V21()),
         new Migration(22, "Add conservative physical condition classifications", V22()),
+        new Migration(23, "Integrate physical copy inventory and condition history", V23()),
     };
 
     private static string Index(string name, string table, string columns) =>
@@ -781,6 +782,172 @@ internal static class Migrations
         SELECT v.Name,v.IsBorrowable,1
         FROM (VALUES (N'Fair',1),(N'Poor',0),(N'Unusable',0)) v(Name,IsBorrowable)
         WHERE NOT EXISTS (SELECT 1 FROM dbo.BookStatuses s WHERE s.Name=v.Name);
+        """
+    };
+    private static string[] V23() => new[]
+    {
+        """
+        ALTER TABLE dbo.Books ADD InventoryInitialized BIT NOT NULL CONSTRAINT DF_Books_InventoryInitialized DEFAULT 0;
+        CREATE TABLE dbo.BookCopies (
+            CopyId INT IDENTITY PRIMARY KEY,
+            BookId INT NOT NULL REFERENCES dbo.Books(BookId),
+            ConditionStatusId INT NULL REFERENCES dbo.BookStatuses(StatusId),
+            State NVARCHAR(16) NOT NULL CHECK (State IN(N'Available',N'Borrowed',N'Reserved',N'Unavailable',N'Maintenance',N'Retired')),
+            Eligibility NVARCHAR(12) NOT NULL CHECK (Eligibility IN(N'Standard',N'Conditional',N'Blocked')),
+            DefectNotes NVARCHAR(500) NULL,
+            IsProvisional BIT NOT NULL DEFAULT 0,
+            Revision ROWVERSION NOT NULL,
+            CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+            CONSTRAINT UQ_BookCopies_Book_Copy UNIQUE(BookId,CopyId),
+            CONSTRAINT CK_BookCopies_Eligibility CHECK (
+                (State<>N'Available' OR Eligibility<>N'Blocked') AND
+                (State<>N'Reserved' OR Eligibility=N'Standard') AND
+                (Eligibility=N'Blocked' OR ConditionStatusId IS NOT NULL) AND
+                (Eligibility<>N'Conditional' OR (DefectNotes IS NOT NULL AND LEN(LTRIM(RTRIM(DefectNotes)))>0)) AND
+                (State<>N'Retired' OR Eligibility=N'Blocked'))
+        );
+        CREATE INDEX IX_BookCopies_Inventory ON dbo.BookCopies(BookId,State,Eligibility,CopyId);
+        ALTER TABLE dbo.BorrowReturns ADD CopyId INT NULL, IssueConditionStatusId INT NULL REFERENCES dbo.BookStatuses(StatusId),
+            IssueDefectNotes NVARCHAR(500) NULL, IssueConditionProvisional BIT NOT NULL DEFAULT 0,
+            ConditionalAcknowledgedAt DATETIME2 NULL, ReturnDefectNotes NVARCHAR(500) NULL;
+        ALTER TABLE dbo.BookRequests ADD CopyId INT NULL;
+        """,
+        """
+        ALTER TABLE dbo.BorrowReturns ADD CONSTRAINT CK_BorrowReturns_CopyReturnNotes CHECK (Status=N'Returned' OR ReturnDefectNotes IS NULL);
+        ALTER TABLE dbo.BorrowReturns ADD CONSTRAINT FK_BorrowReturns_PhysicalCopy FOREIGN KEY(BookId,CopyId) REFERENCES dbo.BookCopies(BookId,CopyId);
+        CREATE UNIQUE INDEX UX_BorrowReturns_ActiveCopy ON dbo.BorrowReturns(CopyId) WHERE CopyId IS NOT NULL AND Status=N'Borrowed';
+        ALTER TABLE dbo.BookRequests ADD CONSTRAINT FK_BookRequests_PhysicalCopy FOREIGN KEY(BookId,CopyId) REFERENCES dbo.BookCopies(BookId,CopyId);
+        CREATE UNIQUE INDEX UX_BookRequests_ReadyCopy ON dbo.BookRequests(CopyId) WHERE CopyId IS NOT NULL AND Status=N'Ready';
+        CREATE TABLE dbo.BookCopyHistory (
+            EventId BIGINT IDENTITY PRIMARY KEY,
+            CopyId INT NOT NULL REFERENCES dbo.BookCopies(CopyId),
+            Kind NVARCHAR(32) NOT NULL,
+            ConditionStatusId INT NULL REFERENCES dbo.BookStatuses(StatusId),
+            State NVARCHAR(16) NOT NULL,
+            Eligibility NVARCHAR(12) NOT NULL,
+            DefectNotes NVARCHAR(500) NULL,
+            IsProvisional BIT NOT NULL,
+            ActorUserId INT NULL,
+            BorrowId INT NULL,
+            RequestId INT NULL,
+            CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+        );
+        CREATE INDEX IX_BookCopyHistory_Copy ON dbo.BookCopyHistory(CopyId,EventId DESC);
+        INSERT dbo.Settings(SettingKey,SettingValue) SELECT N'ConditionalLendingEnabled',N'0'
+        WHERE NOT EXISTS(SELECT 1 FROM dbo.Settings WHERE SettingKey=N'ConditionalLendingEnabled');
+        """,
+        """
+        CREATE PROCEDURE dbo.SyncBookInventory @BookId INT AS
+        BEGIN
+            SET NOCOUNT ON;
+            IF @@TRANCOUNT=0 THROW 51023, 'Inventory synchronization requires a transaction.', 1;
+            IF EXISTS(SELECT 1 FROM dbo.BorrowReturns l LEFT JOIN dbo.BookCopies c ON c.CopyId=l.CopyId AND c.BookId=l.BookId
+                WHERE l.BookId=@BookId AND l.Status=N'Borrowed' AND (c.CopyId IS NULL OR c.State<>N'Borrowed'))
+                OR EXISTS(SELECT 1 FROM dbo.BookRequests r LEFT JOIN dbo.BookCopies c ON c.CopyId=r.CopyId AND c.BookId=r.BookId
+                WHERE r.BookId=@BookId AND r.Status=N'Ready' AND (c.CopyId IS NULL OR c.State<>N'Reserved'))
+                OR EXISTS(SELECT 1 FROM dbo.BookCopies c WHERE c.BookId=@BookId AND
+                    ((c.State=N'Borrowed' AND NOT EXISTS(SELECT 1 FROM dbo.BorrowReturns l WHERE l.CopyId=c.CopyId AND l.Status=N'Borrowed'))
+                    OR (c.State=N'Reserved' AND NOT EXISTS(SELECT 1 FROM dbo.BookRequests r WHERE r.CopyId=c.CopyId AND r.Status=N'Ready'))))
+                THROW 51023, 'Physical copy commitments do not match circulation records.', 1;
+            DECLARE @total INT, @available INT, @condition INT, @distinct INT;
+            SELECT @total=COUNT(*), @distinct=COUNT(DISTINCT ISNULL(ConditionStatusId,0)), @condition=MIN(ConditionStatusId)
+            FROM dbo.BookCopies WHERE BookId=@BookId AND State<>N'Retired';
+            SELECT @available=COUNT(*) FROM dbo.BookCopies c JOIN dbo.BookStatuses s ON s.StatusId=c.ConditionStatusId
+            WHERE c.BookId=@BookId AND c.State=N'Available' AND c.Eligibility=N'Standard' AND s.IsActive=1 AND s.IsBorrowable=1;
+            UPDATE dbo.Books SET TotalCopies=@total,AvailableCopies=@available,InventoryInitialized=1,
+                StatusId=CASE WHEN @distinct=1 AND @condition IS NOT NULL THEN @condition ELSE StatusId END WHERE BookId=@BookId;
+        END;
+        """,
+        """
+        CREATE PROCEDURE dbo.InitializeBookInventory @BookId INT, @Legacy BIT=1, @ActorUserId INT=NULL AS
+        BEGIN
+            SET NOCOUNT ON;
+            IF @@TRANCOUNT=0 THROW 51023, 'Inventory initialization requires a transaction.', 1;
+            DECLARE @total INT,@available INT,@condition INT,@lendable BIT,@initialized BIT;
+            SELECT @total=b.TotalCopies,@available=b.AvailableCopies,@condition=b.StatusId,@initialized=b.InventoryInitialized,
+                   @lendable=CASE WHEN s.IsActive=1 AND s.IsBorrowable=1 THEN 1 ELSE 0 END
+            FROM dbo.Books b WITH(UPDLOCK,HOLDLOCK) JOIN dbo.BookStatuses s ON s.StatusId=b.StatusId WHERE b.BookId=@BookId;
+            IF @initialized IS NULL THROW 51023, 'Book not found.', 1;
+            IF @initialized=1 RETURN;
+            IF EXISTS(SELECT 1 FROM dbo.BookCopies WHERE BookId=@BookId) THROW 51023, 'Unexpected existing copy records.', 1;
+            DECLARE @borrowed INT=(SELECT COUNT(*) FROM dbo.BorrowReturns WHERE BookId=@BookId AND Status=N'Borrowed');
+            DECLARE @reserved INT=(SELECT COUNT(*) FROM dbo.BookRequests WHERE BookId=@BookId AND Status=N'Ready');
+            IF CAST(@available AS BIGINT)+@borrowed+@reserved>@total THROW 51023, 'Inventory conflicts with existing commitments.', 1;
+            DECLARE @copy INT,@loan INT,@request INT;
+            DECLARE loan_cursor CURSOR LOCAL FAST_FORWARD FOR SELECT BorrowId FROM dbo.BorrowReturns WHERE BookId=@BookId AND Status=N'Borrowed' ORDER BY BorrowId;
+            OPEN loan_cursor; FETCH NEXT FROM loan_cursor INTO @loan;
+            WHILE @@FETCH_STATUS=0
+            BEGIN
+                INSERT dbo.BookCopies(BookId,ConditionStatusId,State,Eligibility,IsProvisional)
+                VALUES(@BookId,@condition,N'Borrowed',CASE WHEN @lendable=1 THEN N'Standard' ELSE N'Blocked' END,1);
+                SET @copy=CONVERT(INT,SCOPE_IDENTITY());
+                UPDATE dbo.BorrowReturns SET CopyId=@copy,IssueConditionProvisional=1 WHERE BorrowId=@loan;
+                INSERT dbo.BookCopyHistory(CopyId,Kind,ConditionStatusId,State,Eligibility,IsProvisional,BorrowId)
+                SELECT CopyId,N'LegacyImported',ConditionStatusId,State,Eligibility,IsProvisional,@loan FROM dbo.BookCopies WHERE CopyId=@copy;
+                FETCH NEXT FROM loan_cursor INTO @loan;
+            END;
+            CLOSE loan_cursor; DEALLOCATE loan_cursor;
+            DECLARE request_cursor CURSOR LOCAL FAST_FORWARD FOR SELECT RequestId FROM dbo.BookRequests WHERE BookId=@BookId AND Status=N'Ready' ORDER BY RequestId;
+            OPEN request_cursor; FETCH NEXT FROM request_cursor INTO @request;
+            WHILE @@FETCH_STATUS=0
+            BEGIN
+                IF @lendable=0 THROW 51023, 'Existing reservation requires reconciliation.', 1;
+                INSERT dbo.BookCopies(BookId,ConditionStatusId,State,Eligibility,IsProvisional) VALUES(@BookId,@condition,N'Reserved',N'Standard',1);
+                SET @copy=CONVERT(INT,SCOPE_IDENTITY());
+                UPDATE dbo.BookRequests SET CopyId=@copy WHERE RequestId=@request;
+                INSERT dbo.BookCopyHistory(CopyId,Kind,ConditionStatusId,State,Eligibility,IsProvisional,RequestId)
+                SELECT CopyId,N'LegacyImported',ConditionStatusId,State,Eligibility,IsProvisional,@request FROM dbo.BookCopies WHERE CopyId=@copy;
+                FETCH NEXT FROM request_cursor INTO @request;
+            END;
+            CLOSE request_cursor; DEALLOCATE request_cursor;
+            DECLARE @i INT=0,@free INT=@total-@borrowed-@reserved;
+            WHILE @i<@free
+            BEGIN
+                DECLARE @standard BIT=CASE WHEN @lendable=1 AND @i<@available THEN 1 ELSE 0 END;
+                -- Legacy withheld stock has no reliable physical identity or condition.
+                DECLARE @known INT=CASE WHEN @Legacy=0 OR @standard=1 OR (@total=1 AND @lendable=0) THEN @condition ELSE NULL END;
+                INSERT dbo.BookCopies(BookId,ConditionStatusId,State,Eligibility,IsProvisional)
+                VALUES(@BookId,@known,CASE WHEN @standard=1 THEN N'Available' ELSE N'Unavailable' END,
+                       CASE WHEN @standard=1 OR (@Legacy=0 AND @lendable=1) THEN N'Standard' ELSE N'Blocked' END,@Legacy);
+                SET @copy=CONVERT(INT,SCOPE_IDENTITY());
+                INSERT dbo.BookCopyHistory(CopyId,Kind,ConditionStatusId,State,Eligibility,IsProvisional,ActorUserId)
+                SELECT CopyId,CASE WHEN @Legacy=1 THEN N'LegacyImported' ELSE N'Created' END,ConditionStatusId,State,Eligibility,IsProvisional,@ActorUserId FROM dbo.BookCopies WHERE CopyId=@copy;
+                SET @i+=1;
+            END;
+            EXEC dbo.SyncBookInventory @BookId;
+        END;
+        """,
+        """
+        -- Replace the aggregate-only guard. A title condition no longer controls
+        -- whether another copy can be reserved. Preserve the archive/commitment guard.
+        CREATE OR ALTER TRIGGER dbo.TR_Books_ReservationInventory ON dbo.Books AFTER UPDATE AS
+        BEGIN
+            SET NOCOUNT ON;
+            IF EXISTS(SELECT 1 FROM inserted b WHERE CAST(b.AvailableCopies AS BIGINT)
+                +(SELECT COUNT_BIG(*) FROM dbo.BorrowReturns l WHERE l.BookId=b.BookId AND l.Status=N'Borrowed')
+                +(SELECT COUNT_BIG(*) FROM dbo.BookRequests r WHERE r.BookId=b.BookId AND r.Status=N'Ready')>b.TotalCopies)
+                THROW 51018, 'Inventory conflicts with active loans or reservations.', 1;
+            IF EXISTS(SELECT 1 FROM inserted b WHERE b.IsActive=0 AND EXISTS(SELECT 1 FROM dbo.BookRequests r WHERE r.BookId=b.BookId AND r.Status=N'Ready'))
+                THROW 51019, 'Release active reservations before archiving.', 1;
+            IF EXISTS(SELECT 1 FROM inserted i JOIN deleted d ON d.BookId=i.BookId WHERE d.InventoryInitialized=1 AND i.InventoryInitialized=0)
+                THROW 51023, 'Inventory initialization cannot be reversed.', 1;
+            IF EXISTS(SELECT 1 FROM inserted b WHERE b.InventoryInitialized=1 AND
+                (b.TotalCopies<>(SELECT COUNT(*) FROM dbo.BookCopies c WHERE c.BookId=b.BookId AND c.State<>N'Retired') OR
+                 b.AvailableCopies<>(SELECT COUNT(*) FROM dbo.BookCopies c JOIN dbo.BookStatuses s ON s.StatusId=c.ConditionStatusId
+                       WHERE c.BookId=b.BookId AND c.State=N'Available' AND c.Eligibility=N'Standard' AND s.IsActive=1 AND s.IsBorrowable=1)))
+                THROW 51023, 'Copy inventory must be changed through the inventory operation.', 1;
+        END;
+        """,
+        """
+        DECLARE @book INT;
+        DECLARE book_cursor CURSOR LOCAL FAST_FORWARD FOR SELECT BookId FROM dbo.Books ORDER BY BookId;
+        OPEN book_cursor; FETCH NEXT FROM book_cursor INTO @book;
+        WHILE @@FETCH_STATUS=0
+        BEGIN
+            EXEC dbo.InitializeBookInventory @BookId=@book,@Legacy=1;
+            FETCH NEXT FROM book_cursor INTO @book;
+        END;
+        CLOSE book_cursor; DEALLOCATE book_cursor;
         """
     };
 }

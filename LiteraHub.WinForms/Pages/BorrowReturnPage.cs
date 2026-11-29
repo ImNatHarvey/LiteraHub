@@ -18,7 +18,7 @@ public sealed class BorrowReturnPage : ThemedUserControl
     private readonly TableLayoutPanel _list = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(16) };
     private readonly ModuleSummaryCardStrip _summary = new();
     private readonly ThemedDataGridView _grid = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
-    private readonly ThemedSearchBox _search = new() { Dock = DockStyle.Fill, Placeholder = "Search loan ID, student, title, ISBN or date..." };
+    private readonly ThemedSearchBox _search = new() { Dock = DockStyle.Fill, Placeholder = "Search loan ID, copy ID, student, title, ISBN or date..." };
     private readonly ThemedStudentsFilterSort _filter = new(false, true);
     private readonly CatalogSortButton _sort = new();
     private readonly CatalogFilterChips _chips = new() { Dock = DockStyle.Fill };
@@ -166,13 +166,13 @@ public sealed class BorrowReturnPage : ThemedUserControl
     private void ShowLoan(LoanRow row)
     {
         var editor = new LoanEditorPage("Loan Details", $"Loan #{row.BorrowId} · {StatusText(row)}");
-        editor.AddCard("Student Information", IconChar.UserGraduate, new[] { ("Student ID", row.StudentNo), ("Full Name", row.StudentName), ("Borrow Remarks", row.Remarks ?? "—") });
-        editor.AddCard("Book Information", IconChar.Book, new[] { ("Title", row.Title), ("ISBN", row.Isbn), ("Return Condition", row.ReturnCondition ?? "—"), ("Return Remarks", row.ReturnRemarks ?? "—") });
-        editor.AddCard("Transaction Information", IconChar.Clock, new[] { ("Loan ID", row.BorrowId.ToString()), ("Status", StatusText(row)), ("Borrow Date", row.BorrowDate.ToString("MMM dd, yyyy")), ("Due Date", row.DueDate.ToString("MMM dd, yyyy")), ("Return Date", row.ReturnDate?.ToString("MMM dd, yyyy") ?? "—") });
+        editor.AddCard("Student Information", IconChar.UserGraduate, new[] { ("Student ID", row.StudentNo), ("Full Name", row.StudentName), ("Borrow Remarks", row.Remarks ?? "—"), ("Issue Defects / Remarks", row.IssueDefectNotes ?? "—") });
+        editor.AddCard("Book Information", IconChar.Book, new[] { ("Title", row.Title), ("ISBN", row.Isbn), ("Physical Copy", row.CopyNumber), ("Issue Condition", row.IssueCondition is null ? "Not recorded" : row.IssueCondition + (row.IssueConditionProvisional ? " (provisional)" : "") + (row.ConditionalAcknowledgedAt.HasValue ? " · Acknowledged" : "")), ("Return Condition", row.ReturnCondition ?? "—") });
+        editor.AddCard("Transaction Information", IconChar.Clock, new[] { ("Loan ID", row.BorrowId.ToString()), ("Status", StatusText(row)), ("Borrow Date", row.BorrowDate.ToString("MMM dd, yyyy")), ("Due Date", row.DueDate.ToString("MMM dd, yyyy")), ("Return Date", row.ReturnDate?.ToString("MMM dd, yyyy") ?? "—"), ("Return Remarks / Defects", (row.ReturnRemarks ?? "—") + (row.ReturnDefectNotes is { Length: > 0 } ? "\nDefects: " + row.ReturnDefectNotes : "")) });
         if (row.Status != "Returned" && _permissions.Can(RolePermission.BorrowReturnReturn)) editor.SetAction("Return Book", async () => { await OpenReturnAsync(row); });
         ShowEditor(editor);
     }
-    private async Task OpenIssueAsync()
+    private async Task OpenIssueAsync(int? selectedStudentId = null, int? selectedBookId = null, string? draftRemarks = null)
     {
         if (_busy || _details is not null) return; _busy = true; UpdateActions();
         try
@@ -180,14 +180,42 @@ public sealed class BorrowReturnPage : ThemedUserControl
             var students = await _students.GetAllAsync(); var books = await _books.GetAllAsync(); if (IsDisposed) return;
             var editor = new LoanEditorPage("Borrow Book", "Choose an active student and an available book.");
             var student = editor.AddPicker("Student", IconChar.UserGraduate, students.Where(x => x.IsActive).Select(x => (x.StudentId, $"{x.FirstName} {x.MiddleName} {x.LastName}".Replace("  ", " ").Trim(), x.StudentNo, (int?)null)));
-            var book = editor.AddPicker("Book", IconChar.Book, books.Where(x => x.LendableCopies > 0).Select(x => (x.BookId, x.Title, x.Isbn, (int?)x.LendableCopies)));
+            var book = editor.AddPicker("Book", IconChar.Book, books.Where(x => x.LendableCopies > 0 || x.ConditionalLendableCopies > 0)
+                .Select(x => (x.BookId, x.Title, x.Isbn + (x.ConditionalLendableCopies > 0 ? $" · {x.ConditionalLendableCopies} conditional" : ""), (int?)(x.LendableCopies + x.ConditionalLendableCopies))));
             var remarks = editor.AddLoanSummary(student, book);
-            editor.SetAction("Borrow Book", async () => { if (student.SelectedId is not int sid || book.SelectedId is not int bid) throw new InvalidOperationException("Select a student and book from the lists."); await _service.IssueAsync(new(sid, bid, remarks.Text)); await CloseEditorAsync(); LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", "Book borrowed successfully.", false); });
+            editor.SetAction("Select Copy", async () =>
+            {
+                if (student.SelectedId is not int sid || book.SelectedId is not int bid) throw new InvalidOperationException("Select a student and book from the lists.");
+                await OpenCopyIssueAsync(sid, bid, student.SelectedText ?? "", book.SelectedText ?? "", remarks.Text);
+            });
             editor.RequireSelection(() => student.SelectedId.HasValue && book.SelectedId.HasValue, student, book);
+            if (selectedStudentId is int sid) student.SelectId(sid);
+            if (selectedBookId is int bid) book.SelectId(bid);
+            remarks.Text = draftRemarks ?? "";
             ShowEditor(editor);
         }
         catch (Exception ex) { if (!IsDisposed) ShowError(ex); }
         finally { _busy = false; if (!IsDisposed) UpdateActions(); }
+    }
+    private async Task OpenCopyIssueAsync(int studentId, int bookId, string student, string book, string remarks)
+    {
+        var copies = await _service.GetIssueCopiesAsync(bookId);
+        if (IsDisposed) return;
+        if (copies.Count == 0) throw new InvalidOperationException("No eligible copy remains. Go back and select another book.");
+        var editor = new LoanEditorPage("Select Physical Copy", "Choose and verify the exact copy being issued.");
+        editor.AddCard("Loan Information", IconChar.Book, new[] { ("Student", student), ("Book", book), ("Borrow Remarks", string.IsNullOrWhiteSpace(remarks) ? "—" : remarks) });
+        var picker = editor.AddPicker("Physical Copy", IconChar.Book, copies.Select(c => (c.CopyId, c.CopyNumber, c.Condition + " · " + c.Eligibility + (c.IsProvisional ? " · Provisional" : ""), (int?)null)));
+        var verified = editor.AddCopyVerification(picker, copies);
+        editor.SetAction("Borrow Book", async () =>
+        {
+            var copy = copies.FirstOrDefault(c => c.CopyId == picker.SelectedId);
+            if (copy is null || !verified.Checked) throw new InvalidOperationException("Select and verify a physical copy first.");
+            await _service.IssueAsync(new(studentId, bookId, remarks, copy.CopyId, copy.Revision, copy.Eligibility == "Conditional"));
+            await CloseEditorAsync();
+            LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", $"{copy.CopyNumber} borrowed successfully.", false);
+        });
+        editor.RequireSelection(() => picker.SelectedId.HasValue && verified.Checked, picker);
+        ShowEditor(editor, async () => { await CloseEditorAsync(); if (!IsDisposed) await OpenIssueAsync(studentId, bookId, remarks); });
     }
     private async Task OpenReturnAsync(LoanRow row)
     {
@@ -195,19 +223,19 @@ public sealed class BorrowReturnPage : ThemedUserControl
         {
             var conditions = await _books.GetStatusesAsync(); if (IsDisposed) return;
             var editor = new LoanEditorPage("Return Book", $"Loan #{row.BorrowId} · {row.StudentName}");
-            editor.AddCard("Loan Information", IconChar.Book, new[] { ("Book Title", row.Title), ("Student ID", row.StudentNo), ("Due Date", row.DueDate.ToString("MMM dd, yyyy")) });
+            editor.AddCard("Loan Information", IconChar.Book, new[] { ("Book Title", row.Title), ("Physical Copy", row.CopyNumber), ("Student ID", row.StudentNo), ("Due Date", row.DueDate.ToString("MMM dd, yyyy")) });
             var condition = editor.AddPicker("Return Condition", IconChar.CheckCircle, conditions.Where(x => x.IsActive).Select(x => (x.Id, x.Name + (x.IsBorrowable ? " · Borrowable" : " · Withhold from lending"))));
-            var remarks = editor.AddRemarks();
-            editor.SetAction("Confirm Return", async () => { if (condition.SelectedId is not int id) throw new InvalidOperationException("Select the actual return condition."); await _service.ReturnAsync(new(row.BorrowId, id, remarks.Text)); await CloseEditorAsync(); LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", "Book returned successfully.", false); });
+            var notes = editor.AddReturnNotes();
+            editor.SetAction("Confirm Return", async () => { if (condition.SelectedId is not int id) throw new InvalidOperationException("Select the actual return condition."); await _service.ReturnAsync(new(row.BorrowId, id, notes.Remarks.Text, notes.Defects.Text)); await CloseEditorAsync(); LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", "Book returned successfully.", false); });
             editor.RequireSelection(() => condition.SelectedId.HasValue, condition);
             ShowEditor(editor);
         }
         catch (Exception ex) { if (!IsDisposed) ShowError(ex); }
     }
-    private void ShowEditor(LoanEditorPage editor)
+    private void ShowEditor(LoanEditorPage editor, Func<Task>? onBack = null)
     {
         ClearHover(); _details?.Dispose(); _details = editor; _list.Visible = false; editor.Dock = DockStyle.Fill; Controls.Add(editor); editor.BringToFront();
-        editor.BackRequested += async (_, _) => { if (!_busy) await CloseEditorAsync(); };
+        editor.BackRequested += async (_, _) => { if (!_busy) { if (onBack is null) await CloseEditorAsync(); else await onBack(); } };
         editor.Execute = async action => { if (_busy) return; _busy = true; editor.SetBusy(true); try { await action(); } catch (Exception ex) { if (!IsDisposed) { if (!editor.IsDisposed) editor.SetBusy(false); ShowError(ex); } } finally { _busy = false; if (!editor.IsDisposed) editor.SetBusy(false); if (!IsDisposed && _details is null) await ReloadAsync(); } };
     }
     private async Task CloseEditorAsync() { _details?.Dispose(); _details = null; _list.Visible = true; if (!_busy) await ReloadAsync(); }

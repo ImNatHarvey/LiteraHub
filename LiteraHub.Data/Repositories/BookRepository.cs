@@ -18,9 +18,16 @@ public sealed class BookRepository : IBookRepository
         SELECT
             b.BookId, b.Isbn, b.Title, b.Description,
             b.CategoryId, c.Name AS CategoryName,
-            b.StatusId, s.Name AS StatusName,
-            CAST(CASE WHEN s.IsActive=1 AND s.IsBorrowable=1 THEN 1 ELSE 0 END AS bit) AS ConditionAllowsBorrowing,
+            b.StatusId,
+            CASE WHEN b.InventoryInitialized=0 OR b.TotalCopies=0 THEN s.Name
+                 WHEN inventory.ConditionCount>1 THEN N'Mixed'
+                 WHEN inventory.KnownCondition IS NULL THEN N'Unassessed'
+                 ELSE COALESCE(cs.Name,s.Name) END AS StatusName,
+            CAST(CASE WHEN b.InventoryInitialized=0 THEN CASE WHEN s.IsActive=1 AND s.IsBorrowable=1 THEN 1 ELSE 0 END
+                 WHEN b.AvailableCopies>0 THEN 1 ELSE 0 END AS bit) AS ConditionAllowsBorrowing,
             b.TotalCopies, b.AvailableCopies,
+            inventory.ConditionalCopies, inventory.UnassessedCopies, inventory.ProvisionalCopies,
+            CAST(CASE WHEN EXISTS(SELECT 1 FROM dbo.Settings WHERE SettingKey=N'ConditionalLendingEnabled' AND SettingValue=N'1') THEN 1 ELSE 0 END AS bit) AS ConditionalLendingEnabled,
             b.CoverPath, b.IsActive, b.CreatedAt,
             COALESCE((
                 SELECT STRING_AGG(
@@ -35,6 +42,14 @@ public sealed class BookRepository : IBookRepository
             ON c.CategoryId = b.CategoryId
         INNER JOIN dbo.BookStatuses s
             ON s.StatusId = b.StatusId
+        OUTER APPLY (
+            SELECT COUNT(DISTINCT ISNULL(c.ConditionStatusId,0)) AS ConditionCount, MIN(c.ConditionStatusId) AS KnownCondition,
+                COUNT(CASE WHEN c.State=N'Available' AND c.Eligibility=N'Conditional' AND c.IsProvisional=0 AND st.IsActive=1 AND st.Name=N'Poor' THEN 1 END) AS ConditionalCopies,
+                COUNT(CASE WHEN c.ConditionStatusId IS NULL THEN 1 END) AS UnassessedCopies,
+                COUNT(CASE WHEN c.IsProvisional=1 THEN 1 END) AS ProvisionalCopies
+            FROM dbo.BookCopies c LEFT JOIN dbo.BookStatuses st ON st.StatusId=c.ConditionStatusId WHERE c.BookId=b.BookId AND c.State<>N'Retired'
+        ) inventory
+        LEFT JOIN dbo.BookStatuses cs ON cs.StatusId=inventory.KnownCondition
         """;
 
     public BookRepository(IDbConnectionFactory factory, ISessionContext session)
@@ -185,6 +200,7 @@ public sealed class BookRepository : IBookRepository
             int id = await conn.QuerySingleAsync<int>(
                 sql, input, tx);
 
+            await BookCopyInventory.InitializeAsync(conn, tx, id, legacy: false, actorUserId: _session.Current?.UserId);
             await InsertAuthorsAsync(
                 conn, tx, id, resolvedAuthors);
             await ReplaceCategoriesAsync(conn, tx, id, input);
@@ -217,7 +233,7 @@ public sealed class BookRepository : IBookRepository
             // Existing borrowed copies cannot be silently erased.
             var current = await conn.QuerySingleOrDefaultAsync<CopyState>(
                 """
-                SELECT TotalCopies, AvailableCopies
+                SELECT TotalCopies, AvailableCopies, StatusId
                 FROM dbo.Books WITH (UPDLOCK, HOLDLOCK)
                 WHERE BookId = @BookId;
                 """,
@@ -229,9 +245,9 @@ public sealed class BookRepository : IBookRepository
                 return false;
             }
 
-            // Only actual unreturned loans reserve copies. A difference
-            // between Total and Available may also represent manually
-            // unavailable stock and must not be treated as a loan.
+            await BookCopyInventory.InitializeAsync(conn, tx, bookId);
+            current = await conn.QuerySingleAsync<CopyState>("SELECT TotalCopies,AvailableCopies,StatusId FROM dbo.Books WHERE BookId=@BookId;", new { BookId = bookId }, tx);
+            // Only actual unreturned loans and ready reservations are commitments.
             int activeLoans = await conn.ExecuteScalarAsync<int>(
                 """
                 SELECT COUNT(*)
@@ -250,13 +266,8 @@ public sealed class BookRepository : IBookRepository
             if (input.TotalCopies < committed ||
                 input.AvailableCopies > input.TotalCopies - committed)
                 throw new InvalidOperationException("Copy counts conflict with active loans or reservations.");
-            if (reserved > 0 && await conn.ExecuteScalarAsync<int>("""
-                SELECT COUNT(*) FROM dbo.BookStatuses WHERE StatusId=@StatusId AND IsActive=1 AND IsBorrowable=1;
-                """, new { input.StatusId }, tx) != 1)
-                throw new InvalidOperationException("Release active reservations before changing the book to a non-borrowable condition.");
-
-            // Preserve the exact value entered by the user, including 0.
-            int available = input.AvailableCopies;
+            await BookCopyInventory.ApplyCatalogEditAsync(conn, tx, bookId, input, current.TotalCopies, current.AvailableCopies, current.StatusId,
+                _session.Current?.UserId ?? throw new UnauthorizedAccessException("Sign in first."));
 
             int affected = await conn.ExecuteAsync(
                 """
@@ -265,9 +276,7 @@ public sealed class BookRepository : IBookRepository
                     Title = @Title,
                     Description = @Description,
                     CategoryId = @CategoryId,
-                    StatusId = @StatusId,
-                    TotalCopies = @TotalCopies,
-                    AvailableCopies = @AvailableCopies,
+                    StatusId = CASE WHEN TotalCopies=0 THEN @StatusId ELSE StatusId END,
                     CoverPath = @CoverPath
                 WHERE BookId = @BookId;
                 """,
@@ -279,8 +288,6 @@ public sealed class BookRepository : IBookRepository
                     input.Description,
                     input.CategoryId,
                     input.StatusId,
-                    input.TotalCopies,
-                    AvailableCopies = available,
                     input.CoverPath
                 },
                 tx);
@@ -379,6 +386,9 @@ public sealed class BookRepository : IBookRepository
                 return false;
             }
 
+            // A title with physical circulation history was rejected above.
+            // For an unused title, remove its inspection history and copy records together.
+            await conn.ExecuteAsync("DELETE h FROM dbo.BookCopyHistory h JOIN dbo.BookCopies c ON c.CopyId=h.CopyId WHERE c.BookId=@BookId; DELETE FROM dbo.BookCopies WHERE BookId=@BookId;", new { BookId = bookId }, tx);
             await conn.ExecuteAsync(
                 """
                 DELETE FROM dbo.BookAuthors
@@ -651,6 +661,7 @@ public sealed class BookRepository : IBookRepository
 
     private sealed class CopyState
     {
+        public int StatusId { get; set; }
         public int TotalCopies { get; set; }
         public int AvailableCopies { get; set; }
     }
