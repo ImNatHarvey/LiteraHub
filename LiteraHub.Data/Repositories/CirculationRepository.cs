@@ -7,7 +7,7 @@ using LiteraHub.Core.Security;
 
 namespace LiteraHub.Data.Repositories;
 
-public sealed class CirculationRepository(IDbConnectionFactory factory, ISessionContext session) : ICirculationRepository
+public sealed class CirculationRepository(IDbConnectionFactory factory, ISessionContext session) : ICirculationRepository, IBookRequestRepository
 {
     private UserSession Actor => session.Current ?? throw new UnauthorizedAccessException("Sign in first.");
     private static async Task AuthorizeAsync(DbConnection db, DbTransaction tx, UserSession actor, RolePermission permission)
@@ -49,18 +49,11 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         await LockStudentAsync(db, tx, input.StudentId, true);
         var book = await LockBookAsync(db, tx, input.BookId);
         if (!book.IsActive || !book.Borrowable || book.AvailableCopies < 1) throw new InvalidOperationException("No borrowable copy is available.");
-        DateTime today = await TodayAsync(db, tx);
-        var settings = (await db.QueryAsync<(string Key, string Value)>("SELECT SettingKey,SettingValue FROM dbo.Settings WHERE SettingKey IN(N'LoanDays',N'MaxActiveLoans')", transaction: tx)).ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
-        int loanDays = CirculationPolicy.ReadPositiveSetting(settings.GetValueOrDefault("LoanDays"), "LoanDays", 3650);
-        int maxLoans = CirculationPolicy.ReadPositiveSetting(settings.GetValueOrDefault("MaxActiveLoans"), "MaxActiveLoans", 1000);
-        int count = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND Status=N'Borrowed'", new { input.StudentId }, tx);
-        if (count >= maxLoans) throw new InvalidOperationException("Active loan limit reached.");
-        if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND Status=N'Borrowed' AND DueDate<@today", new { input.StudentId, today }, tx) > 0)
-            throw new InvalidOperationException("Resolve overdue loans before borrowing again.");
-        if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND BookId=@BookId AND Status=N'Borrowed'", input, tx) > 0)
-            throw new InvalidOperationException("Student already has this title on loan.");
+        var (today, loanDays) = await CheckLoanEligibilityAsync(db, tx, input);
+        if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BookRequests WHERE StudentId=@StudentId AND BookId=@BookId AND Status IN(N'Pending',N'Ready')", input, tx) > 0)
+            throw new InvalidOperationException("Resolve the existing book request before walk-in issue.");
         int activeCopies = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE BookId=@BookId AND Status=N'Borrowed'", input, tx);
-        if ((long)book.AvailableCopies + activeCopies > book.TotalCopies) throw new InvalidOperationException("Inventory conflicts with active loans.");
+        if ((long)book.AvailableCopies + activeCopies + await ReservedCountAsync(db, tx, input.BookId) > book.TotalCopies) throw new InvalidOperationException("Inventory conflicts with active loans.");
         int changed = await db.ExecuteAsync("UPDATE dbo.Books SET AvailableCopies=AvailableCopies-1 WHERE BookId=@BookId AND AvailableCopies>0", input, tx);
         if (changed != 1) throw new InvalidOperationException("No copy is available.");
         int id = await db.QuerySingleAsync<int>("""
@@ -89,7 +82,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         if (!borrowable.HasValue) throw new InvalidOperationException("Return condition is unavailable.");
         DateTime today = await TodayAsync(db, tx);
         int active = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE BookId=@BookId AND Status=N'Borrowed'", identity, tx);
-        if ((long)book.AvailableCopies + active > book.TotalCopies) throw new InvalidOperationException("Inventory conflicts with active loans.");
+        if ((long)book.AvailableCopies + active + await ReservedCountAsync(db, tx, identity.BookId) > book.TotalCopies) throw new InvalidOperationException("Inventory conflicts with active loans.");
         int changed = await db.ExecuteAsync("""
             UPDATE dbo.BorrowReturns SET Status=N'Returned',ReturnDate=@today,ReturnConditionStatusId=@ConditionStatusId,
                 ReturnRemarks=@remarks,ReturnedByUserId=@UserId,ReturnedAt=SYSUTCDATETIME()
@@ -142,5 +135,172 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
             FROM dbo.BorrowReturns;
             """, new { today }, tx);
         await tx.CommitAsync(); return new(rows, total, page, query.PageSize, summary);
+    }
+    private static async Task<(DateTime Today, int LoanDays)> CheckLoanEligibilityAsync(DbConnection db, DbTransaction tx, IssueLoanInput input)
+    {
+        DateTime today = await TodayAsync(db, tx);
+        var settings = (await db.QueryAsync<(string Key, string Value)>("SELECT SettingKey,SettingValue FROM dbo.Settings WHERE SettingKey IN(N'LoanDays',N'MaxActiveLoans')", transaction: tx)).ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
+        int loanDays = CirculationPolicy.ReadPositiveSetting(settings.GetValueOrDefault("LoanDays"), "LoanDays", 3650);
+        int maxLoans = CirculationPolicy.ReadPositiveSetting(settings.GetValueOrDefault("MaxActiveLoans"), "MaxActiveLoans", 1000);
+        int count = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND Status=N'Borrowed'", new { input.StudentId }, tx);
+        if (count >= maxLoans) throw new InvalidOperationException("Active loan limit reached.");
+        if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND Status=N'Borrowed' AND DueDate<@today", new { input.StudentId, today }, tx) > 0)
+            throw new InvalidOperationException("Resolve overdue loans before borrowing again.");
+        if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND BookId=@BookId AND Status=N'Borrowed'", input, tx) > 0)
+            throw new InvalidOperationException("Student already has this title on loan.");
+        return (today, loanDays);
+    }
+    private static Task<int> ReservedCountAsync(DbConnection db, DbTransaction tx, int bookId) =>
+        db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BookRequests WHERE BookId=@bookId AND Status=N'Ready'", new { bookId }, tx);
+
+    private static async Task<int> OwnStudentAsync(DbConnection db, DbTransaction tx, UserSession actor)
+    {
+        if (!StudentAccountPolicy.IsStudentRole(actor.RoleName) || actor.StudentId is not > 0)
+            throw new UnauthorizedAccessException("Student account required.");
+        int? id = await db.QuerySingleOrDefaultAsync<int?>("""
+            SELECT u.StudentId FROM dbo.Users u WITH (UPDLOCK,HOLDLOCK)
+            JOIN dbo.Roles r WITH (UPDLOCK,HOLDLOCK) ON r.RoleId=u.RoleId
+            WHERE u.UserId=@UserId AND u.StudentId=@StudentId AND u.SessionVersion=@SessionVersion
+            AND u.IsActive=1 AND u.MustChangePassword=0 AND u.IsSystemOwner=0
+            AND r.Name=N'Borrower' AND r.IsSystem=1 AND r.IsActive=1;
+            """, actor, tx);
+        if (!id.HasValue) throw new UnauthorizedAccessException("Student session is no longer valid.");
+        await LockStudentAsync(db, tx, id.Value, true);
+        return id.Value;
+    }
+    private static async Task<int> RequestSettingAsync(DbConnection db, DbTransaction tx, string key, int max) =>
+        CirculationPolicy.ReadPositiveSetting(await db.QuerySingleOrDefaultAsync<string>("SELECT SettingValue FROM dbo.Settings WHERE SettingKey=@key", new { key }, tx), key, max);
+    public async Task<int> SubmitRequestAsync(int bookId)
+    {
+        var actor = Actor;
+        await using var db = factory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        int studentId = await OwnStudentAsync(db, tx, actor);
+        var book = await LockBookAsync(db, tx, bookId);
+        if (!book.IsActive || !book.Borrowable) throw new InvalidOperationException("Book unavailable.");
+        await CheckLoanEligibilityAsync(db, tx, new(studentId, bookId));
+        if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BookRequests WHERE StudentId=@studentId AND BookId=@bookId AND Status IN(N'Pending',N'Ready')", new { studentId, bookId }, tx) > 0)
+            throw new InvalidOperationException("An open request already exists.");
+        int days = await RequestSettingAsync(db, tx, "RequestPendingDays", 365);
+        int id = await db.QuerySingleAsync<int>("""
+            INSERT dbo.BookRequests(StudentId,BookId,PendingUntil) OUTPUT INSERTED.RequestId
+            VALUES(@studentId,@bookId,DATEADD(day,@days,SYSUTCDATETIME()));
+            """, new { studentId, bookId, days }, tx);
+        await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, AuditAction.RequestSubmitted, id));
+        await tx.CommitAsync(); return id;
+    }
+    private sealed class RequestState
+    {
+        public int StudentId { get; set; }
+        public int BookId { get; set; }
+        public string Status { get; set; } = "";
+        public bool Expired { get; set; }
+    }
+    private static async Task<RequestState> RequestIdentityAsync(DbConnection db, DbTransaction tx, int requestId, int? own = null) =>
+        await db.QuerySingleOrDefaultAsync<RequestState>("SELECT StudentId,BookId FROM dbo.BookRequests WITH (READCOMMITTEDLOCK) WHERE RequestId=@requestId AND (@own IS NULL OR StudentId=@own)", new { requestId, own }, tx)
+        ?? throw new InvalidOperationException("Request unavailable.");
+    private static async Task<RequestState> LockRequestAsync(DbConnection db, DbTransaction tx, int requestId) =>
+        await db.QuerySingleOrDefaultAsync<RequestState>("""
+            SELECT StudentId,BookId,Status,CAST(CASE WHEN (Status=N'Pending' AND PendingUntil<=SYSUTCDATETIME()) OR
+                (Status=N'Ready' AND PickupUntil<=SYSUTCDATETIME()) THEN 1 ELSE 0 END AS bit) Expired
+            FROM dbo.BookRequests WITH (UPDLOCK,HOLDLOCK) WHERE RequestId=@requestId;
+            """, new { requestId }, tx) ?? throw new InvalidOperationException("Request unavailable.");
+    public async Task ApproveRequestAsync(int requestId)
+    {
+        var actor = Actor;
+        await using var db = factory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+        var identity = await RequestIdentityAsync(db, tx, requestId);
+        await LockStudentAsync(db, tx, identity.StudentId, true);
+        var book = await LockBookAsync(db, tx, identity.BookId);
+        var request = await LockRequestAsync(db, tx, requestId);
+        if (request.Status != "Pending" || request.Expired || !book.IsActive || !book.Borrowable || book.AvailableCopies < 1)
+            throw new InvalidOperationException("Request is no longer eligible or stock is unavailable.");
+        await CheckLoanEligibilityAsync(db, tx, new(request.StudentId, request.BookId));
+        int active = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE BookId=@BookId AND Status=N'Borrowed'", request, tx);
+        if ((long)book.AvailableCopies + active + await ReservedCountAsync(db, tx, request.BookId) > book.TotalCopies)
+            throw new InvalidOperationException("Inventory conflicts with active loans or reservations.");
+        int hours = await RequestSettingAsync(db, tx, "ReservationPickupHours", 720);
+        if (await db.ExecuteAsync("UPDATE dbo.Books SET AvailableCopies=AvailableCopies-1 WHERE BookId=@BookId AND AvailableCopies>0", request, tx) != 1)
+            throw new InvalidOperationException("Stock unavailable.");
+        if (await db.ExecuteAsync("""
+            UPDATE dbo.BookRequests SET Status=N'Ready',ReviewedAt=SYSUTCDATETIME(),ReviewerUserId=@UserId,
+                PickupUntil=DATEADD(hour,@hours,SYSUTCDATETIME()) WHERE RequestId=@requestId AND Status=N'Pending' AND PendingUntil>SYSUTCDATETIME();
+            """, new { requestId, actor.UserId, hours }, tx) != 1) throw new InvalidOperationException("Request expired or changed.");
+        await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, AuditAction.ReservationApproved, requestId));
+        await tx.CommitAsync();
+    }
+    public async Task<int> PickupAsync(int requestId, string? remarks = null)
+    {
+        remarks = CirculationPolicy.ValidateRemarks(remarks);
+        var actor = Actor;
+        await using var db = factory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+        var identity = await RequestIdentityAsync(db, tx, requestId);
+        await LockStudentAsync(db, tx, identity.StudentId, true);
+        var book = await LockBookAsync(db, tx, identity.BookId);
+        var request = await LockRequestAsync(db, tx, requestId);
+        if (request.Status != "Ready" || request.Expired || !book.IsActive || !book.Borrowable)
+            throw new InvalidOperationException("Reservation is no longer eligible for pickup.");
+        var (today, loanDays) = await CheckLoanEligibilityAsync(db, tx, new(request.StudentId, request.BookId));
+        int id = await db.QuerySingleAsync<int>("""
+            INSERT dbo.BorrowReturns(StudentId,BookId,Isbn,BorrowDate,DueDate,Remarks,Status,CreatedByUserId)
+            OUTPUT INSERTED.BorrowId VALUES(@StudentId,@BookId,@Isbn,@today,@due,@remarks,N'Borrowed',@UserId);
+            """, new { request.StudentId, request.BookId, book.Isbn, today, due = today.AddDays(loanDays), remarks, actor.UserId }, tx);
+        if (await db.ExecuteAsync("""
+            UPDATE dbo.BookRequests SET Status=N'PickedUp',ClosedAt=SYSUTCDATETIME(),BorrowId=@id
+            WHERE RequestId=@requestId AND Status=N'Ready' AND PickupUntil>SYSUTCDATETIME();
+            """, new { id, requestId }, tx) != 1) throw new InvalidOperationException("Reservation expired or changed.");
+        await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, AuditAction.ReservationPickedUp, requestId));
+        await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, AuditAction.Borrowed, id));
+        await tx.CommitAsync(); return id;
+    }
+    public Task CancelRequestAsync(int requestId) => CloseRequestAsync(requestId, "Cancelled");
+    public Task RejectRequestAsync(int requestId) => CloseRequestAsync(requestId, "Rejected");
+    public Task ExpireRequestAsync(int requestId) => CloseRequestAsync(requestId, "Expired");
+    private async Task CloseRequestAsync(int requestId, string target)
+    {
+        var actor = Actor;
+        await using var db = factory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        int? own = null;
+        if (target == "Cancelled" && StudentAccountPolicy.IsStudentRole(actor.RoleName)) own = await OwnStudentAsync(db, tx, actor);
+        else await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+        var identity = await RequestIdentityAsync(db, tx, requestId, own);
+        if (own.HasValue && own.Value != identity.StudentId) throw new InvalidOperationException("Request unavailable.");
+        await LockStudentAsync(db, tx, identity.StudentId, false);
+        await LockBookAsync(db, tx, identity.BookId);
+        var request = await LockRequestAsync(db, tx, requestId);
+        if ((request.Status != "Pending" && request.Status != "Ready") || (target == "Rejected" && request.Status != "Pending") || (target == "Expired" && !request.Expired))
+            throw new InvalidOperationException("Request cannot be closed in this state.");
+        if (await db.ExecuteAsync("""
+            UPDATE dbo.BookRequests SET Status=@target,ClosedAt=SYSUTCDATETIME(),
+                ReviewedAt=CASE WHEN @target=N'Rejected' THEN SYSUTCDATETIME() ELSE ReviewedAt END,
+                ReviewerUserId=CASE WHEN @target=N'Rejected' THEN @UserId ELSE ReviewerUserId END
+            WHERE RequestId=@requestId AND Status=@Status;
+            """, new { target, actor.UserId, requestId, request.Status }, tx) != 1) throw new InvalidOperationException("Request changed.");
+        if (request.Status == "Ready" && await db.ExecuteAsync("UPDATE dbo.Books SET AvailableCopies=AvailableCopies+1 WHERE BookId=@BookId AND AvailableCopies<TotalCopies", request, tx) != 1)
+            throw new InvalidOperationException("Release conflicts with inventory.");
+        var action = target switch { "Rejected" => AuditAction.RequestRejected, "Expired" => AuditAction.RequestExpired, _ => AuditAction.RequestCancelled };
+        await AuditWriter.WriteAsync(db, tx, actor, new(AuditModule.Circulation, action, requestId));
+        await tx.CommitAsync();
+    }
+    public async Task<IReadOnlyList<BookRequestRow>> GetRequestsAsync(int page = 1, int pageSize = 25)
+    {
+        if (page < 1 || pageSize is < 1 or > 100 || (long)(page - 1) * pageSize > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(page));
+        var actor = Actor;
+        await using var db = factory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        int? own = null;
+        if (StudentAccountPolicy.IsStudentRole(actor.RoleName)) own = await OwnStudentAsync(db, tx, actor);
+        else await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnView);
+        var rows = (await db.QueryAsync<BookRequestRow>("""
+            SELECT r.RequestId,r.StudentId,r.BookId,r.Status,r.SubmittedAt,r.PendingUntil,r.PickupUntil,r.ReviewedAt,r.ClosedAt,r.BorrowId,b.Title,s.StudentNo
+            FROM dbo.BookRequests r JOIN dbo.Books b ON b.BookId=r.BookId JOIN dbo.Students s ON s.StudentId=r.StudentId
+            WHERE (@own IS NULL OR r.StudentId=@own) ORDER BY r.RequestId DESC OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY;
+            """, new { own, offset = (page - 1) * pageSize, pageSize }, tx)).ToList();
+        await tx.CommitAsync(); return rows;
     }
 }

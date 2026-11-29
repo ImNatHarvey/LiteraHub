@@ -23,6 +23,7 @@ internal static class Migrations
         new Migration(15, "Isolate student permissions and version student sessions", V15()),
         new Migration(16, "Track student record-linked account disablement", V16()),
         new Migration(17, "Enforce loan lifecycle and record return metadata", V17()),
+        new Migration(18, "Add transactional book requests and reservations", V18()),
     };
 
     private static string Index(string name, string table, string columns) =>
@@ -617,6 +618,52 @@ internal static class Migrations
         -- Existing returned loans retain NULL for unknown historical metadata.
         ALTER TABLE dbo.BorrowReturns WITH CHECK ADD CONSTRAINT CK_BorrowReturns_ReturnMetadata CHECK (
             Status=N'Returned' OR (ReturnRemarks IS NULL AND ReturnedByUserId IS NULL AND ReturnedAt IS NULL));
+        """
+    };
+    private static string[] V18() => new[]
+    {
+        """
+        CREATE TABLE dbo.BookRequests (
+            RequestId INT IDENTITY PRIMARY KEY,
+            StudentId INT NOT NULL REFERENCES dbo.Students(StudentId),
+            BookId INT NOT NULL REFERENCES dbo.Books(BookId),
+            Status NVARCHAR(20) NOT NULL DEFAULT N'Pending',
+            SubmittedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+            PendingUntil DATETIME2 NOT NULL,
+            PickupUntil DATETIME2 NULL,
+            ReviewedAt DATETIME2 NULL,
+            ReviewerUserId INT NULL,
+            ClosedAt DATETIME2 NULL,
+            BorrowId INT NULL REFERENCES dbo.BorrowReturns(BorrowId),
+            CONSTRAINT CK_BookRequests_State CHECK (
+                PendingUntil>SubmittedAt AND
+                ((Status=N'Pending' AND PickupUntil IS NULL AND ReviewedAt IS NULL AND ReviewerUserId IS NULL AND ClosedAt IS NULL AND BorrowId IS NULL)
+                 OR (Status=N'Ready' AND PickupUntil IS NOT NULL AND ReviewedAt IS NOT NULL AND ReviewerUserId IS NOT NULL AND ClosedAt IS NULL AND BorrowId IS NULL)
+                 OR (Status=N'PickedUp' AND PickupUntil IS NOT NULL AND ReviewedAt IS NOT NULL AND ReviewerUserId IS NOT NULL AND ClosedAt IS NOT NULL AND BorrowId IS NOT NULL)
+                 OR (Status IN(N'Rejected',N'Cancelled',N'Expired') AND ClosedAt IS NOT NULL AND BorrowId IS NULL)))
+        );
+        CREATE UNIQUE INDEX UX_BookRequests_Open ON dbo.BookRequests(StudentId,BookId)
+            WHERE Status IN(N'Pending',N'Ready');
+        CREATE UNIQUE INDEX UX_BookRequests_Borrow ON dbo.BookRequests(BorrowId) WHERE BorrowId IS NOT NULL;
+        CREATE INDEX IX_BookRequests_Book ON dbo.BookRequests(BookId,Status);
+        CREATE INDEX IX_BookRequests_Expiry ON dbo.BookRequests(Status,PendingUntil,PickupUntil);
+        INSERT dbo.Settings(SettingKey,SettingValue)
+        SELECT v.k,v.val FROM (VALUES(N'RequestPendingDays',N'7'),(N'ReservationPickupHours',N'48')) v(k,val)
+        WHERE NOT EXISTS(SELECT 1 FROM dbo.Settings s WHERE s.SettingKey=v.k);
+        """,
+        """
+        CREATE TRIGGER dbo.TR_Books_ReservationInventory ON dbo.Books AFTER UPDATE AS
+        BEGIN
+            SET NOCOUNT ON;
+            IF EXISTS (SELECT 1 FROM inserted b WHERE CAST(b.AvailableCopies AS BIGINT)
+                +(SELECT COUNT_BIG(*) FROM dbo.BorrowReturns l WHERE l.BookId=b.BookId AND l.Status=N'Borrowed')
+                +(SELECT COUNT_BIG(*) FROM dbo.BookRequests r WHERE r.BookId=b.BookId AND r.Status=N'Ready') > b.TotalCopies)
+                THROW 51018, 'Inventory conflicts with active loans or reservations.', 1;
+            IF EXISTS (SELECT 1 FROM inserted b JOIN dbo.BookStatuses s ON s.StatusId=b.StatusId
+                WHERE (b.IsActive=0 OR s.IsActive=0 OR s.IsBorrowable=0)
+                AND EXISTS(SELECT 1 FROM dbo.BookRequests r WHERE r.BookId=b.BookId AND r.Status=N'Ready'))
+                THROW 51019, 'Release active reservations before archiving or changing book condition.', 1;
+        END;
         """
     };
 }
