@@ -1,9 +1,10 @@
 # LiteraHub — Database Schema and Inventory Rules
 
-**Updated:** 2026-11-28  
-**Authoritative source:** `LiteraHub.Data/Bootstrap/Migrations.cs` and live SQL Server schema.
+**Updated:** 2026-11-29
 
-> This is documentation, **not a migration**. Do not modify already-applied migrations in place. New fields/audit tables require new versioned migrations after examining current database constraints.
+**Verified GitHub master:** `692ce43b28d355306459244486c5ffffd2787aa6` — `feat: complete staff circulation management UI and refine navigation controls` (branch head checked at handoff). **Local acceptance:** V23; 122/122 tests passed, zero failed/skipped, including SQL integration tests, before the final staff UI refinements. User accepted subsequent UI fixes and pushed. F7.1–F7.3 accepted within delivered scope; full student–staff end-to-end circulation testing remains pending. No independent Windows build, SQL execution or current CI success claimed. **Next: F7.4 — Complete Student Portal.**
+
+This is documentation, not a migration. Current Migrations.cs and live schema are authoritative.
 
 ## Existing core tables
 
@@ -43,24 +44,6 @@
 | `CreatedAt` | `DATETIME2(0) NOT NULL DEFAULT SYSUTCDATETIME()` |
 
 Service-layer required fields include all above nonnullable textual fields. Optional text fields: MiddleName, LandlineNo. Student hard-delete is guarded against `BorrowReturns.StudentId` and `Users.StudentId` dependencies; archive is not deletion.
-
-## Books and inventory
-
-Known book columns: `BookId`, `Isbn`, `Title`, `Description`, `CategoryId`, `TotalCopies`, `AvailableCopies`, `StatusId`, `CoverPath`, `IsActive`, `CreatedAt`.
-
-```text
-TotalCopies >= 0
-AvailableCopies >= 0
-AvailableCopies <= TotalCopies
-```
-
-Persist explicitly chosen available count, including zero. `TotalCopies - AvailableCopies` must **not** be inferred as active loans. Verify actual active `BorrowReturns` rows when enforcing availability. Borrow and return must use atomic, concurrency-safe transactions.
-
-## BorrowReturns (existing migration fields)
-
-`BorrowId`, `StudentId`, `BookId`, `Isbn`, `BorrowDate`, `DueDate`, `ReturnDate`, `Remarks`, `Status`, `ReturnConditionStatusId`, `CreatedByUserId`, `CreatedAt`.
-
-Status is constrained to `Borrowed`/`Returned`; `ReturnDate` may be null. The inventory fix identifies active loans as `Status='Borrowed' AND ReturnDate IS NULL`.
 
 ## Accounts, roles and security migrations
 
@@ -102,12 +85,27 @@ V12: `LoginFailures INT NOT NULL DEFAULT 0`, `LoginLockedUntil DATETIME2 NULL`; 
 
 V13 `dbo.ActivityAudit`: `AuditId BIGINT IDENTITY PRIMARY KEY`, nullable `ActorUserId INT`, `ActorUsername NVARCHAR(50)`, `ActorRole NVARCHAR(50)`, `Module NVARCHAR(40) NOT NULL`, `Action NVARCHAR(40) NOT NULL`, nullable `EntityId INT`, `Outcome NVARCHAR(20) NOT NULL` constrained to Success/Failed/Denied, `Description NVARCHAR(160) NOT NULL`, `CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()`. Indexes `IX_ActivityAudit_CreatedAt` (CreatedAt DESC, AuditId DESC) and `IX_ActivityAudit_Module` (Module, CreatedAt DESC). Historical IDs intentionally lack live-entity FKs. Keep existing RecoveryAudit and OwnerAuthorizationAudit.
 
-## Proposed F7.1+ schema (not yet applied)
+## V14–V23 current schema evolution
 
-Existing Users.StudentId FK and filtered unique index UX_Users_StudentId enforce one linked account per student. Existing Borrower role is protected system role and will display as Student. V14 candidate: registration lifecycle with reviewer, timestamps, status, linked identity, safe reason, unique pending request and transactional approval; exact tables/columns and permission keys to be determined from source. No plaintext secrets or automatic creation of verified student identities. Later migrations for reservations, renewals, waitlist, fine ledger/policies and notifications. Preserve existing BorrowReturns and historical rows; no schema claims for unimplemented features.
+| Version | Purpose |
+|---|---|
+| V14 | StudentRegistrations and registration throttle; account-management permission |
+| V15 | Isolate Borrower permissions; Users.SessionVersion |
+| V16 | Users.DisabledByStudentArchive; record-linked account disablement |
+| V17 | BorrowReturns lifecycle, return metadata, active loan uniqueness |
+| V18 | BookRequests, reserved stock and open request uniqueness |
+| V19 | LoanRenewals, FIFO queue indexes |
+| V20 | FineAssessments, FineLedgerEntries, StudentNotifications, fine policy snapshots |
+| V21 | DeadlineDate on StudentNotifications, reminder and allocation settings |
+| V22 | Expanded book conditions |
+| V23 | Physical copy inventory and condition history |
 
-Inventory future invariant: A+R+B<=T, other unavailable=T-A-R-B. R is approved reservation count; B active unreturned loans. Pending requests/waitlist consume no stock. Reserve/issue/return/release and audit atomically; preserve manually unavailable copies. Store UTC event timestamps, derive local calendar deadlines according to configured institution policy; decimal fines and immutable historical ledger.
+### V23 exact schema from delivered migration
+- Books.InventoryInitialized bit. BookCopies: CopyId identity PK, BookId FK, nullable ConditionStatusId FK, State, Eligibility, DefectNotes (500), IsProvisional, Revision rowversion, CreatedAt UTC. Unique (BookId, CopyId); indexed by inventory state/eligibility. State Available/Borrowed/Reserved/Unavailable/Maintenance/Retired; eligibility Standard/Conditional/Blocked. Available cannot be Blocked; Reserved must be Standard; Conditional requires nonempty notes; retired must be Blocked.
+- BorrowReturns: nullable CopyId, IssueConditionStatusId, IssueDefectNotes, IssueConditionProvisional, ConditionalAcknowledgedAt, ReturnDefectNotes; composite FK to book/copy, unique active CopyId. BookRequests nullable CopyId and unique Ready CopyId, composite FK. Historical closed loans may have no CopyId.
+- BookCopyHistory: EventId bigint identity, CopyId, Kind, ConditionStatusId, State, Eligibility, DefectNotes, IsProvisional, ActorUserId, BorrowId, RequestId, CreatedAt UTC. History is retained. CopyNumber formatted CPY-{CopyId:D8} in model.
+- SyncBookInventory and initialization procedures enforce transaction and commitment matching. Copy records source of truth; compatibility aggregates maintained in transaction. Mixed and Unassessed are derived title summaries; do not independently edit aggregate stock against copy records.
+- ConditionalLendingEnabled default 0. Defaults LoanDays 7, MaxActiveLoans 3, RequestPendingDays 7, ReservationPickupHours 48, MaxRenewals 1, RenewalDays 7; fine defaults zero, AutoAllocateReservations off. These are software seeds, not official institutional policy. Pending requests consume no stock; Ready exact standard copy reserved, pickup becomes borrowed, cancellation/expiry releases. Retired excluded from physical total. Conditional policy off; no automatic conditional reservations. Preserve snapshots, audit and history.
 
-## Migration checklist
-
-Inspect latest source/live schema, add new version only, use transactional upgrades, preserve all data, test fresh and existing isolated DB, verify constraints/indexes and rollback. Never reset real database. Update ERD after actual schema changes.
+## F7.4 migration strategy
+Use current schema and own-data repository contracts; no new migration unless proven necessary. Next version V24 only. Verify upgrade/fresh install and isolated integration tests if changed. Never reset production or alter V1–V23.
