@@ -190,7 +190,11 @@ internal sealed class StaffCirculationPage : ThemedUserControl
     {
         page.AddCard("Request Information", IconChar.Book, new[] { ("Request ID", row.RequestId.ToString()), ("Student ID", row.StudentNo), ("Book Title", row.Title), ("Status", Friendly(row.Status)), ("Physical Copy", row.CopyId.HasValue ? $"CPY-{row.CopyId.Value:D8}" : "Not Allocated"), ("Loan ID", row.BorrowId?.ToString() ?? "—") });
         page.AddCard("Schedule", IconChar.Clock, new[] { ("Submitted", Stamp(row.SubmittedAt)), ("Request Deadline", Stamp(row.PendingUntil)), ("Pickup Deadline", Stamp(row.PickupUntil)), ("Reviewed", Stamp(row.ReviewedAt)), ("Closed", Stamp(row.ClosedAt)) });
-        if (!CanReview || row.Status is not ("Pending" or "Ready")) return;
+        if (!CanReview || row.Status is not ("Pending" or "Ready"))
+        {
+            page.AddCard("Transaction Outcome", IconChar.CheckCircle, new[] { ("Status", Friendly(row.Status)), ("Reviewed", Stamp(row.ReviewedAt)), ("Closed", Stamp(row.ClosedAt)), ("Next Action", row.Status is "Pending" or "Ready" ? "Authorized staff review required" : "No further action") });
+            return;
+        }
         var choices = new List<(int Id, string Text)>(); bool expired = (row.Status == "Pending" ? row.PendingUntil : row.PickupUntil ?? DateTime.MaxValue) <= DateTime.UtcNow;
         if (expired) choices.Add((5, "Expire Request")); else if (row.Status == "Pending") { choices.Add((1, "Approve / Reserve Copy")); choices.Add((2, "Reject Request")); } else choices.Add((3, "Confirm Pickup")); choices.Add((4, "Cancel Request"));
         var picker = page.AddPicker("Choose Action", IconChar.CheckCircle, choices, showSearch: false); var remarks = row.Status == "Ready" && !expired ? page.AddRemarks() : null;
@@ -204,7 +208,12 @@ internal sealed class StaffCirculationPage : ThemedUserControl
     {
         page.AddCard("Renewal Information", IconChar.Book, new[] { ("Renewal ID", row.RenewalId.ToString()), ("Loan ID", row.BorrowId.ToString()), ("Student Record ID", row.StudentId.ToString()), ("Book Title", row.Title), ("Status", Friendly(row.Status)) });
         page.AddCard("Extension", IconChar.Clock, new[] { ("Original Due Date", Date(row.OriginalDueDate)), ("Extension Days", row.ExtensionDays.ToString()), ("New Due Date", Date(row.NewDueDate)), ("Submitted", Stamp(row.SubmittedAt)), ("Reviewed", Stamp(row.ReviewedAt)) });
-        if (!CanReview || row.Status != "Pending") return; var picker = page.AddPicker("Choose Action", IconChar.CheckCircle, new[] { (1, "Approve Renewal"), (2, "Reject Renewal") }, showSearch: false);
+        if (!CanReview || row.Status != "Pending")
+        {
+            page.AddCard("Transaction Outcome", IconChar.CheckCircle, new[] { ("Status", Friendly(row.Status)), ("Reviewed", Stamp(row.ReviewedAt)), ("New Due Date", Date(row.NewDueDate)), ("Next Action", row.Status == "Pending" ? "Authorized staff review required" : "No further action") });
+            return;
+        }
+        var picker = page.AddPicker("Choose Action", IconChar.CheckCircle, new[] { (1, "Approve Renewal"), (2, "Reject Renewal") }, showSearch: false);
         page.SetAction("Confirm Action", async () => { if (picker.SelectedId is not int id) return; bool approve = id == 1; if (!ThemedMessageDialog.Confirm(FindForm(), approve ? "Approve Renewal" : "Reject Renewal", $"Review renewal #{row.RenewalId}?", !approve, "Confirm")) return; await _renewals.ReviewRenewalAsync(row.RenewalId, approve); Complete("Renewal reviewed successfully."); }); page.RequireSelection(() => picker.SelectedId.HasValue, picker);
     }
     private void BuildFine(LoanEditorPage page, FineRow row, IReadOnlyList<FineLedgerRow> ledger)
@@ -213,12 +222,18 @@ internal sealed class StaffCirculationPage : ThemedUserControl
         page.AddCard("Balance", IconChar.CheckCircle, new[] { ("Assessed", Money(row.Amount)), ("Paid", Money(row.Paid)), ("Waived", Money(row.Waived)), ("Outstanding", Money(row.Balance)), ("Assessed Date", Stamp(row.AssessedAt)) });
         var history = new ThemedDataGridView { ReadOnlyDisplayMode = true, AutoGenerateColumns = false };
         foreach (var (property, title) in new[] { ("Kind", "Entry"), ("Amount", "Amount"), ("Reason", "Reason / Receipt"), ("ActorUserId", "Staff ID"), ("CreatedAt", "Date (UTC)") }) { var col = new DataGridViewTextBoxColumn { DataPropertyName = property, HeaderText = title, MinimumWidth = 65, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill }; if (property == "Amount") col.DefaultCellStyle.Format = "N2"; if (property == "CreatedAt") col.DefaultCellStyle.Format = "MMM dd, yyyy HH:mm"; history.Columns.Add(col); }
-        history.DataSource = ledger.ToList(); page.AddSection("Payment & Waiver History", IconChar.Clock, history, 210);
-        var choices = new List<(int Id, string Text)>(); if (row.Balance > 0 && _permissions.Can(RolePermission.BorrowReturnRecordPayment)) choices.Add((1, "Record Payment")); if (row.Balance > 0 && _permissions.Can(RolePermission.BorrowReturnWaiveFine)) choices.Add((2, "Record Waiver")); if (choices.Count == 0) return;
+        history.DataSource = ledger.ToList();
+        var choices = new List<(int Id, string Text)>(); if (row.Balance > 0 && _permissions.Can(RolePermission.BorrowReturnRecordPayment)) choices.Add((1, "Record Payment")); if (row.Balance > 0 && _permissions.Can(RolePermission.BorrowReturnWaiveFine)) choices.Add((2, "Record Waiver")); if (choices.Count == 0)
+        {
+            page.AddCard("Transaction Outcome", IconChar.CheckCircle, new[] { ("Status", row.Balance > 0 ? "Outstanding" : "Settled"), ("Outstanding", Money(row.Balance)), ("Ledger Entries", ledger.Count.ToString()) });
+            page.AddSection("Payment & Waiver History", IconChar.Clock, history, 210);
+            return;
+        }
         var picker = page.AddPicker("Choose Action", IconChar.CheckCircle, choices, showSearch: false);
         var panel = new TableLayoutPanel { ColumnCount = 1, RowCount = 4, Margin = Padding.Empty }; panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); foreach (int h in new[] { 24, 40, 24, 40 }) panel.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
         var amount = new ThemedTextField { Dock = DockStyle.Fill, MaxLength = 20 }; var reason = new ThemedTextField { Dock = DockStyle.Fill, MaxLength = 250 };
         panel.Controls.Add(new Label { Text = "Amount (PHP)", Dock = DockStyle.Fill }, 0, 0); panel.Controls.Add(amount, 0, 1); panel.Controls.Add(new Label { Text = "Receipt Reference / Reason", Dock = DockStyle.Fill }, 0, 2); panel.Controls.Add(reason, 0, 3); page.AddSection("Entry Information", IconChar.Book, panel, 138);
+        page.AddSection("Payment & Waiver History", IconChar.Clock, history, 210);
         Guid operation = Guid.NewGuid(); FineEntryInput? previous = null;
         page.SetAction("Record Entry", async () => { if (picker.SelectedId is not int id) return; if (!decimal.TryParse(amount.Text, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out decimal value) || value <= 0 || decimal.Round(value, 2) != value || value > row.Balance || string.IsNullOrWhiteSpace(reason.Text)) throw new ArgumentException("Enter a positive amount up to the outstanding balance, with at most two decimal places, and a reason or receipt reference."); var input = new FineEntryInput(row.FineId, operation, id == 1 ? FineEntryKind.Payment : FineEntryKind.Waiver, value, reason.Text.Trim()); if (previous is not null && previous != input) throw new InvalidOperationException("An entry was already attempted. Reopen the fine and refresh its ledger before changing the amount or reason."); if (!ThemedMessageDialog.Confirm(FindForm(), id == 1 ? "Record Payment" : "Record Waiver", $"Record {Money(value)} against fine #{row.FineId}?", false, "Confirm")) return; previous = input; await _fines.RecordFineEntryAsync(input); Complete("Fine ledger entry recorded successfully."); }); page.RequireSelection(() => picker.SelectedId.HasValue, picker);
     }

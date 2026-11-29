@@ -187,13 +187,11 @@ internal sealed class StudentPortalPage : ThemedUserControl
             }
         };
 
-        _gallery.BookRequested += async (_, id) =>
+        _gallery.BookActionRequested += async (_, id) =>
         {
             var row = _rows.FirstOrDefault(x => x.Id == id);
-            if (row is not null)
-                await OpenAsync(row);
+            if (row is not null) await OpenAsync(row);
         };
-        _gallery.BookActionRequested += async (_, id) => await QuickRequestAsync(id);
 
         ApplyTheme();
     }
@@ -215,7 +213,10 @@ internal sealed class StudentPortalPage : ThemedUserControl
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
 
-        _count.Padding = new Padding(0, 8, 0, 0);
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _count.Margin = Padding.Empty;
+        _count.Padding = Padding.Empty;
+        _count.TextAlign = ContentAlignment.MiddleLeft;
         panel.Controls.Add(_count, 0, 0);
 
         var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
@@ -455,26 +456,6 @@ internal sealed class StudentPortalPage : ThemedUserControl
             .Any(text => text.Contains(query, StringComparison.OrdinalIgnoreCase));
     }
 
-    private async Task QuickRequestAsync(int bookId)
-    {
-        if (_busy) return;
-        var row = _rows.FirstOrDefault(x => x.Id == bookId);
-        if (row?.Source is not Book book) return;
-        if (!ThemedMessageDialog.Confirm(FindForm(), "Request Book", $"Submit a request for \"{book.Title}\"?", false, "Request Book")) return;
-        _busy = true;
-        try
-        {
-            await _circulation.SubmitRequestAsync(bookId);
-            CatalogActionFeedback.Notify(this, "Book request submitted.");
-            await ReloadAsync();
-        }
-        catch (Exception ex)
-        {
-            Error(ex);
-        }
-        finally { _busy = false; }
-    }
-
     private async Task MarkAllAsync()
     {
         if (_busy || !_loaded) return;
@@ -560,12 +541,12 @@ internal sealed class StudentPortalPage : ThemedUserControl
                     {
                         ("Borrowed", Day(loan.BorrowDate)),
                         ("Due", Day(loan.DueDate)),
-                        ("Returned", Day(loan.ReturnDate))
+                        ("Returned", Day(loan.ReturnDate)),
+                        ("Issue Condition", loan.IssueCondition ?? "—"),
+                        ("Return Condition", loan.ReturnCondition ?? "—")
                     });
                     page.AddCard("Condition & Remarks", IconChar.BookOpen, new[]
                     {
-                        ("Issue Condition", loan.IssueCondition ?? "—"),
-                        ("Return Condition", loan.ReturnCondition ?? "—"),
                         ("Issue Defects", loan.IssueDefectNotes ?? "—"),
                         ("Return Defects", loan.ReturnDefectNotes ?? "—"),
                         ("Remarks", loan.Remarks ?? "—"),

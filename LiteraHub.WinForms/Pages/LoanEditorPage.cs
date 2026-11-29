@@ -200,8 +200,9 @@ internal sealed class LoanEditorPage : ThemedUserControl
 
     public LoanPicker AddPicker(string heading, IconChar icon, IEnumerable<(int Id, string Text)> options, bool showSearch = true)
     {
-        var picker = new LoanPicker(options, showSearch);
-        AddSection(heading, icon, picker, showSearch ? 175 : 126);
+        var items = options.ToArray();
+        var picker = new LoanPicker(items, showSearch);
+        AddSection(heading, icon, picker, showSearch ? 175 : items.Length * 42 + 8);
         return picker;
     }
 
@@ -293,9 +294,10 @@ internal sealed class LoanEditorPage : ThemedUserControl
             for (int pass = 0; pass < 3; pass++)
             {
                 int width = Math.Max(1, _body.ClientSize.Width);
-                bool preferThree = _isBorrow || _isDetails || _isReturn;
-                int cols = preferThree && width >= 990 ? 3 : width >= 620 ? 2 : 1;
-                int gap = 12;
+                bool preferThree = _isBorrow || (_isDetails && !_isCopyDetails) || _isReturn;
+                var metrics = new ResponsiveSectionLayout(width);
+                int cols = preferThree ? Math.Min(metrics.Columns, Math.Max(1, _cards.Count)) : width >= 620 ? 2 : 1;
+                int gap = metrics.Gap;
                 int cardWidth = Math.Max(1, (width - (cols - 1) * gap) / cols);
                 int viewport = Math.Max(0, _scroll.ClientSize.Height);
                 int y = 0;
@@ -304,8 +306,8 @@ internal sealed class LoanEditorPage : ThemedUserControl
                 {
                     var row = _cards.Skip(i).Take(cols).ToArray();
                     int rowHeight = row.Max(item => item.Height + 64);
-                    if ((_isBorrow || _isDetails || _isReturn) && cols == 3)
-                        rowHeight = Math.Max(rowHeight, Math.Min(viewport, 472));
+                    if (preferThree && _cards.Count <= cols)
+                        rowHeight = Math.Max(rowHeight, viewport - 2);
                     else if ((_isCopyDetails || _isCopyInspection) && cols == 2)
                         rowHeight = Math.Max(rowHeight, viewport);
                     else if (_isBorrow && cols == 2 && i == 0)
@@ -315,14 +317,21 @@ internal sealed class LoanEditorPage : ThemedUserControl
                     {
                         var item = row[j];
                         int w = j == row.Length - 1 && row.Length == cols ? width - j * (cardWidth + gap) : cardWidth;
-                        if ((_isBorrow || _isDetails || _isReturn) && cols == 2 && row.Length == 1)
+                        int left = j * (cardWidth + gap);
+                        if (_isCopyDetails && cols == 2 && row.Length == 2)
+                        {
+                            int infoWidth = (width - gap) * 40 / 100;
+                            left = j == 0 ? 0 : infoWidth + gap;
+                            w = j == 0 ? infoWidth : width - left;
+                        }
+                        if (preferThree && cols == 2 && row.Length == 1)
                             w = width;
-                        item.Card.SetBounds(j * (cardWidth + gap), y, w, rowHeight);
-                        int top = item.Card.ArrangeHeading(w, 16);
+                        item.Card.SetBounds(left, y, w, rowHeight);
+                        int top = item.Card.ArrangeHeading(w, metrics.Padding);
                         bool expandContent = _isBorrow || _isCopyInspection || (_isCopyDetails && i + j == 1) || (_isReturn && item.Content is LoanPicker or ThemedTextField or TableLayoutPanel);
-                        if (_isDetails && item.Content is LoanPicker or ThemedTextField or TableLayoutPanel)
-                            expandContent = true;
-                        item.Content.SetBounds(16, top, Math.Max(1, w - 32), expandContent ? Math.Max(item.Height, rowHeight - top - 16) : item.Height);
+                        if (_isDetails)
+                            expandContent = item.Content is ThemedDataGridView;
+                        item.Content.SetBounds(metrics.Padding, top, Math.Max(1, w - 2 * metrics.Padding), expandContent ? Math.Max(item.Height, rowHeight - top - 16) : item.Height);
                     }
                     y += rowHeight + gap;
                 }
@@ -396,6 +405,7 @@ internal sealed class LoanPicker : ThemedUserControl
         _twoLines = twoLines;
         _showSearch = showSearch;
         _options.RowTemplate.Height = twoLines ? 62 : 42;
+        if (!showSearch) _options.ScrollBars = ScrollBars.None;
         _all = options.Select(x => new Choice(x.Id, x.Title, x.Subtitle, x.Available)).OrderBy(x => x.Title).ToArray();
         _options.Columns.Add(new DataGridViewTextBoxColumn { Name = "Choice", DataPropertyName = "Text", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
         Controls.Add(_options);

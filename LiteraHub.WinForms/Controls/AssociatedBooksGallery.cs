@@ -22,8 +22,8 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
     private const int AccentSpine = 7;
 
     private const int StudentFrameHeight = 194;
-    private const int StudentTitleHeight = 40;
-    private const int StudentAvailabilityHeight = 22;
+    private const int StudentTitleHeight = 32;
+    private const int StudentAvailabilityHeight = 18;
     private const int StudentButtonHeight = 34;
     private const int StudentCardHeight = 302;
 
@@ -219,15 +219,22 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
                 return;
             }
 
-            int targetCard = viewportWidth >= 1480 ? 206 : viewportWidth >= 1180 ? 192 : 178;
-            int columnsStudent = Math.Max(1, (viewportWidth + Gap) / (targetCard + Gap));
-            int studentWidth = Math.Max(160, (viewportWidth - (columnsStudent - 1) * Gap) / columnsStudent);
-            if (MaximumCardWidth > 0)
-                studentWidth = Math.Min(MaximumCardWidth, studentWidth);
-            studentWidth = Math.Min(222, studentWidth);
-            columnsStudent = Math.Max(1, (viewportWidth + Gap) / (studentWidth + Gap));
-            studentWidth = Math.Max(160, (viewportWidth - (columnsStudent - 1) * Gap) / columnsStudent);
-            int studentHeight = MaximumCardHeight > 0 ? Math.Min(StudentCardHeight, MaximumCardHeight) : StudentCardHeight;
+            // Include trailing FlowLayoutPanel margins in every column calculation.
+            // Reserve the scrollbar gutter even before it becomes visible.
+            // Gallery cards retain book-like proportions; never stretch to fill a tall viewport.
+            const int targetCard = 175;
+            int columnsStudent = Math.Max(1, viewportWidth / (targetCard + Gap));
+            int studentWidth = Math.Max(1, viewportWidth / columnsStudent - Gap);
+            int footerHeight = 4 + StudentTitleHeight + StudentAvailabilityHeight + 4 + StudentButtonHeight + 8;
+            // Fit two complete rows on tall desktop viewports, one on compact ones.
+            // The row budget includes the FlowLayoutPanel's trailing bottom margin.
+            // Keep title, availability and action heights unchanged.
+            int visibleRows = viewportHeight >= 2 * (footerHeight + Gap + 140) ? 2 : 1;
+            int rowBudget = viewportHeight / visibleRows;
+            int frameHeightStudent = Math.Max(1, Math.Min(
+                (int)Math.Round((studentWidth - AccentSpine) * 1.45),
+                rowBudget - footerHeight - Gap));
+            int studentHeight = frameHeightStudent + footerHeight;
             int studentRowHeight = studentHeight + Gap;
 
             _gallery.SuspendLayout();
@@ -240,13 +247,13 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
                     var frame = card.Controls.OfType<Panel>().FirstOrDefault(p => Equals(p.Tag, "cover-frame"));
                     if (frame != null)
                     {
-                        frame.Bounds = new Rectangle(0, 0, studentWidth, StudentFrameHeight);
+                        frame.Bounds = new Rectangle(0, 0, studentWidth, frameHeightStudent);
                         var picture = frame.Controls.OfType<PictureBox>().FirstOrDefault();
                         if (picture != null)
-                            picture.Bounds = new Rectangle(AccentSpine, 0, Math.Max(1, studentWidth - AccentSpine), StudentFrameHeight);
+                            picture.Bounds = new Rectangle(AccentSpine, 0, Math.Max(1, studentWidth - AccentSpine), frameHeightStudent);
                     }
 
-                    int contentTop = StudentFrameHeight + 8;
+                    int contentTop = frameHeightStudent + 4;
                     var title = card.Controls.OfType<Label>().FirstOrDefault(x => Equals(x.Tag, "title"));
                     var availability = card.Controls.OfType<Label>().FirstOrDefault(x => Equals(x.Tag, "availability"));
                     var button = card.Controls.OfType<CenteredIconButton>().FirstOrDefault(x => Equals(x.Tag, "action"));
@@ -335,7 +342,7 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
         {
             Size = new Size(186, StudentCardHeight),
             Margin = new Padding(0, 0, Gap, Gap),
-            Cursor = Cursors.Hand,
+            Cursor = Cursors.Default,
             BackColor = c.SurfaceAlt,
             Tag = book
         };
@@ -344,7 +351,7 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
             Tag = "cover-frame",
             Bounds = new Rectangle(0, 0, 186, StudentFrameHeight),
             BackColor = c.AccentSoft,
-            Cursor = Cursors.Hand
+            Cursor = Cursors.Default
         };
         frame.Paint += (_, e) =>
         {
@@ -356,7 +363,7 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
             Bounds = new Rectangle(AccentSpine, 0, 186 - AccentSpine, StudentFrameHeight),
             BackColor = c.AccentSoft,
             SizeMode = PictureBoxSizeMode.Zoom,
-            Cursor = Cursors.Hand
+            Cursor = Cursors.Default
         };
         frame.Controls.Add(cover);
 
@@ -364,13 +371,14 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
         {
             Tag = "title",
             Bounds = new Rectangle(8, StudentFrameHeight + 8, 170, StudentTitleHeight),
-            Text = Shorten(book.Title, 54),
+            Text = book.Title,
+            AutoEllipsis = true,
             AutoSize = false,
-            TextAlign = ContentAlignment.TopCenter,
+            TextAlign = ContentAlignment.MiddleCenter,
             Font = Theme.Caption,
             BackColor = c.SurfaceAlt,
             ForeColor = c.Text,
-            Cursor = Cursors.Hand,
+            Cursor = Cursors.Default,
             UseMnemonic = false
         };
         var availability = new Label
@@ -383,7 +391,7 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
             Font = Theme.Caption,
             BackColor = c.SurfaceAlt,
             ForeColor = AvailabilityColor(book),
-            Cursor = Cursors.Hand,
+            Cursor = Cursors.Default,
             UseMnemonic = false
         };
         var action = new CenteredIconButton
@@ -402,11 +410,10 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
         card.Controls.AddRange(new Control[] { frame, title, availability, action });
         foreach (var control in new Control[] { card, frame, cover, title, availability })
         {
-            control.Click += (_, _) => BookRequested?.Invoke(this, book.BookId);
             control.MouseWheel += (_, e) => ScrollByWheel(e.Delta);
-            _tips.SetToolTip(control, $"View Book: {book.Title} — {book.Authors} — {AvailabilityText(book)}");
+            _tips.SetToolTip(control, $"{book.Title} — {book.Authors} — {AvailabilityText(book)}");
         }
-        _tips.SetToolTip(action, book.LendableCopies > 0 ? "Request this book" : "Open details to request or join the queue");
+        _tips.SetToolTip(action, "Open Book Details to review and request");
         return card;
     }
 
