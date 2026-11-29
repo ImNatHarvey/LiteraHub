@@ -22,6 +22,7 @@ internal static class Migrations
         new Migration(14, "Student account registration foundation", V14()),
         new Migration(15, "Isolate student permissions and version student sessions", V15()),
         new Migration(16, "Track student record-linked account disablement", V16()),
+        new Migration(17, "Enforce loan lifecycle and record return metadata", V17()),
     };
 
     private static string Index(string name, string table, string columns) =>
@@ -588,6 +589,34 @@ internal static class Migrations
         """
         ALTER TABLE dbo.Users ADD CONSTRAINT CK_Users_DisabledByStudentArchive CHECK (
             DisabledByStudentArchive=0 OR (StudentId IS NOT NULL AND IsActive=0 AND IsSystemOwner=0));
+        """
+    };
+    private static string[] V17() => new[]
+    {
+        """
+        -- Fail without modifying legacy data if historical rows violate the new invariants.
+        ALTER TABLE dbo.BorrowReturns WITH CHECK ADD CONSTRAINT CK_BorrowReturns_Lifecycle CHECK (
+            DueDate >= BorrowDate AND
+            ((Status=N'Borrowed' AND ReturnDate IS NULL AND ReturnConditionStatusId IS NULL)
+             OR (Status=N'Returned' AND ReturnDate IS NOT NULL AND ReturnDate >= BorrowDate)));
+        CREATE UNIQUE INDEX UX_BorrowReturns_ActiveStudentBook ON dbo.BorrowReturns(StudentId, BookId)
+            WHERE Status=N'Borrowed' AND ReturnDate IS NULL;
+        CREATE INDEX IX_BorrowReturns_ActiveBook ON dbo.BorrowReturns(BookId, StudentId)
+            WHERE Status=N'Borrowed' AND ReturnDate IS NULL;
+        IF EXISTS (
+            SELECT 1 FROM dbo.Books b WHERE CAST(b.AvailableCopies AS BIGINT) +
+            (SELECT COUNT_BIG(*) FROM dbo.BorrowReturns l WHERE l.BookId=b.BookId AND l.Status=N'Borrowed') > b.TotalCopies)
+            THROW 51017, 'Existing inventory conflicts with active loans. Review inventory before upgrading.', 1;
+        """,
+        """
+        ALTER TABLE dbo.BorrowReturns ADD ReturnRemarks NVARCHAR(500) NULL,
+            ReturnedByUserId INT NULL, ReturnedAt DATETIME2 NULL;
+        """,
+        """
+        -- Store actor identifier as historical metadata, without blocking future staff deletion.
+        -- Existing returned loans retain NULL for unknown historical metadata.
+        ALTER TABLE dbo.BorrowReturns WITH CHECK ADD CONSTRAINT CK_BorrowReturns_ReturnMetadata CHECK (
+            Status=N'Returned' OR (ReturnRemarks IS NULL AND ReturnedByUserId IS NULL AND ReturnedAt IS NULL));
         """
     };
 }
