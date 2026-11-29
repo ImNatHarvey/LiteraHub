@@ -105,11 +105,10 @@ internal static class Program
 
         var studentAccounts = new StudentAccountRepository(connectionFactory, hasher, session);
         var studentPortal = new StudentPortalRepository(connectionFactory, session);
-
         var circulationMaintenance = new CirculationRepository(connectionFactory, session);
 
         RunSessions(
-                    new RecoveryService(new RecoveryRepository(connectionFactory), hasher),
+            new RecoveryService(new RecoveryRepository(connectionFactory), hasher),
             auth,
             permissions,
             session,
@@ -150,7 +149,7 @@ internal static class Program
         IBookMetadataService metadata,
         IStudentService students,
         IStaffUserService staffUsers, IRoleService roles, IProfileService profile, StudentAccountRepository studentAccounts, StudentPortalRepository studentPortal,
-        ICirculationMaintenanceRepository circulationMaintenance)
+        CirculationRepository circulationMaintenance)
     {
         while (true)
         {
@@ -191,7 +190,7 @@ internal static class Program
                 authors,
                 metadata,
                 students,
-                staffUsers, roles, profile, studentAccounts);
+                staffUsers, roles, profile, studentAccounts, circulationMaintenance);
 
             using (var maintenance = permissions.Can(RolePermission.BorrowReturnBorrow)
                 ? new CirculationMaintenanceHost(shell, circulationMaintenance) : null)

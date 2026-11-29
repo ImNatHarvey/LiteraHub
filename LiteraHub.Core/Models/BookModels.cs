@@ -42,6 +42,7 @@ public sealed record BookInput(
 
 public sealed class BookLookupOption
 {
+    public bool IsBorrowable { get; set; }
     public int Id { get; set; }
     public string Name { get; set; } = "";
     public bool IsActive { get; set; }

@@ -14,7 +14,8 @@ public sealed class ThemedStudentsFilterSort : IconButton
 {
     private Form? _popup;
     private readonly bool _accountMode;
-    public string[] StatusOptions => _accountMode
+    private readonly bool _loanMode;
+    public string[] StatusOptions => _loanMode ? new[] { "All", "Borrowed", "Due Today", "Overdue", "Returned" } : _accountMode
         ? new[] { "All", "Active", "Pending", "No Account", "Disabled", "Rejected" }
         : new[] { "All", "Active", "Archived" };
     public int StatusIndex { get; private set; }
@@ -50,9 +51,12 @@ public sealed class ThemedStudentsFilterSort : IconButton
 
     public ThemedStudentsFilterSort() : this(false) { }
 
-    public ThemedStudentsFilterSort(bool accountMode)
+    public ThemedStudentsFilterSort(bool accountMode) : this(accountMode, false) { }
+
+    public ThemedStudentsFilterSort(bool accountMode, bool loanMode)
     {
         _accountMode = accountMode;
+        _loanMode = loanMode;
         FlatStyle = FlatStyle.Flat;
         Cursor = Cursors.Hand;
         TextAlign = ContentAlignment.MiddleCenter;
@@ -84,7 +88,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
         FlatAppearance.MouseDownBackColor = c.AccentSoft;
         Text = "";
         IconColor = c.Accent;
-        AccessibleName = _accountMode ? "Filter student accounts" : "Filter students";
+        AccessibleName = _loanMode ? "Filter loans" : _accountMode ? "Filter student accounts" : "Filter students";
         Invalidate();
     }
 
@@ -259,16 +263,16 @@ public sealed class ThemedStudentsFilterSort : IconButton
             sub.Activate();
         }
 
-        Heading(_accountMode ? "ACCOUNT STATUS" : "RECORD STATUS");
+        Heading(_loanMode ? "LOAN STATUS" : _accountMode ? "ACCOUNT STATUS" : "RECORD STATUS");
         string[] statuses = StatusOptions;
-        string[] statusIcons = _accountMode ? new[] { "all", "active", "clock", "all", "inactive", "rejected" } : new[] { "all", "active", "inactive" };
+        string[] statusIcons = _loanMode ? new[] { "all", "loan", "clock", "overdue", "active" } : _accountMode ? new[] { "all", "active", "clock", "all", "inactive", "rejected" } : new[] { "all", "active", "inactive" };
         for (int i = 0; i < statuses.Length; i++)
         {
             int index = i;
             Option(statuses[i], statusIcons[i], StatusIndex == i, () => StatusIndex = index);
         }
 
-        if (!_accountMode)
+        if (!_accountMode && !_loanMode)
         {
             Heading("GENDER");
             Option(GenderIndex == 0 ? "All Genders" :
@@ -397,7 +401,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             int x = Width - 24, y = Height / 2;
             Color ink = _icon == "active" ? c.PillGoodText
-                : _icon is "inactive" or "rejected" ? c.Danger : _icon == "clock" ? (Theme.Mode == ThemeMode.Dark ? Color.FromArgb(251, 191, 100) : Color.FromArgb(154, 77, 0)) : c.TextMuted;
+                : _icon is "inactive" or "rejected" or "overdue" ? c.Danger : _icon == "clock" ? (Theme.Mode == ThemeMode.Dark ? Color.FromArgb(251, 191, 100) : Color.FromArgb(154, 77, 0)) : c.TextMuted;
             using var pen = new Pen(ink, 1.8f)
             {
                 StartCap = LineCap.Round,
@@ -412,6 +416,15 @@ public sealed class ThemedStudentsFilterSort : IconButton
                     if (_icon == "active")
                         g.DrawLines(pen, new[] { new Point(x - 4, y), new Point(x - 1, y + 3), new Point(x + 5, y - 4) });
                     else g.DrawLine(pen, x - 4, y, x + 4, y);
+                    break;
+                case "loan":
+                    g.DrawRectangle(pen, x - 6, y - 8, 12, 16);
+                    g.DrawLine(pen, x - 3, y + 4, x + 3, y + 4);
+                    break;
+                case "overdue":
+                    g.DrawEllipse(pen, x - 8, y - 8, 16, 16);
+                    g.DrawLine(pen, x, y - 4, x, y + 1);
+                    g.DrawEllipse(pen, x, y + 4, 1, 1);
                     break;
                 case "clock":
                     g.DrawEllipse(pen, x - 8, y - 8, 16, 16);

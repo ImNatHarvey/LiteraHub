@@ -149,7 +149,7 @@ public sealed class BookRepository : IBookRepository
 
         var rows = await conn.QueryAsync<BookLookupOption>(
             """
-            SELECT StatusId AS Id, Name, IsActive
+            SELECT StatusId AS Id, Name, IsActive, IsBorrowable
             FROM dbo.BookStatuses
             ORDER BY Name;
             """);

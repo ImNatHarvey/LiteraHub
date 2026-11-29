@@ -1,0 +1,190 @@
+using System.Drawing.Drawing2D;
+using FontAwesome.Sharp;
+using LiteraHub.Core.Interfaces;
+using LiteraHub.Core.Models;
+using LiteraHub.Core.Security;
+using LiteraHub.Services.Circulation;
+using LiteraHub.WinForms.Controls;
+using LiteraHub.WinForms.Theming;
+
+namespace LiteraHub.WinForms.Pages;
+
+public sealed class BorrowReturnPage : ThemedUserControl
+{
+    private readonly CirculationService _service;
+    private readonly IPermissionService _permissions;
+    private readonly IStudentService _students;
+    private readonly IBookService _books;
+    private readonly TableLayoutPanel _list = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(16) };
+    private readonly ModuleSummaryCardStrip _summary = new();
+    private readonly ThemedDataGridView _grid = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly ThemedSearchBox _search = new() { Dock = DockStyle.Fill, Placeholder = "Search loan ID, student, title, ISBN or date..." };
+    private readonly ThemedStudentsFilterSort _filter = new(false, true);
+    private readonly CatalogSortButton _sort = new();
+    private readonly CatalogFilterChips _chips = new() { Dock = DockStyle.Fill };
+    private readonly Label _title = new() { Text = "Borrow & Return", UseMnemonic = false, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Label _status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Label _count = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Label _pageLabel = new() { Width = 64, Height = 32, TextAlign = ContentAlignment.MiddleCenter };
+    private readonly ThemedFilterDropdown _size = new(new[] { "10", "25", "50", "100" }) { Width = 68, Height = 32 };
+    private readonly Button _issue = ButtonOf("+ Borrow Book", 160), _prev = ButtonOf("‹", 36), _next = ButtonOf("›", 36);
+    private readonly System.Windows.Forms.Timer _debounce = new() { Interval = 300 };
+    private readonly ToolTip _tips = new();
+    private int _page = 1, _sortIndex, _total;
+    private bool _busy, _reloadPending;
+    private Control? _details;
+    public bool IsBusy => _busy;
+    private int PageSize => new[] { 10, 25, 50, 100 }[_size.SelectedIndex];
+    private LoanStatus? Status => _filter.StatusIndex == 0 ? null : (LoanStatus)(_filter.StatusIndex - 1);
+
+    public BorrowReturnPage(ICirculationRepository repository, IPermissionService permissions, IStudentService students, IBookService books)
+    {
+        _service = new(repository, permissions); _permissions = permissions; _students = students; _books = books;
+        _list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        foreach (int h in new[] { 50, ModuleSummaryCardStrip.PreferredRowHeight, 56, 36, 0, 56 })
+            _list.RowStyles.Add(h == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, h));
+        _list.Controls.Add(_title, 0, 0); _list.Controls.Add(_summary, 0, 1);
+        _summary.Add("Active Loans", IconChar.Book);
+        _summary.Add("Due Today", IconChar.Clock, () => SelectStatus(2));
+        _summary.Add("Overdue", IconChar.ExclamationCircle, () => SelectStatus(3));
+        _summary.Add("Returned Today", IconChar.CheckCircle);
+        var toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
+        _issue.Dock = DockStyle.Fill; _issue.Margin = new Padding(0, 4, 0, 4);
+        _search.Margin = new Padding(0, 4, 8, 4);
+        _list.Controls.Add(toolbar, 0, 2); _list.Controls.Add(_status, 0, 3); _list.Controls.Add(_grid, 0, 4);
+        var paging = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty };
+        paging.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
+        var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
+        right.Controls.AddRange(new Control[] { _next, _pageLabel, _prev, _size, new Label { Text = "Rows:", Width = 42, Height = 32, TextAlign = ContentAlignment.MiddleCenter, Font = Theme.Caption } });
+        foreach (Control control in right.Controls) control.Margin = new Padding(4, 8, 0, 0);
+        _count.Margin = Padding.Empty;
+        paging.Controls.Add(_count, 0, 0); paging.Controls.Add(right, 1, 0); _list.Controls.Add(paging, 0, 5); Controls.Add(_list);
+        void InstallToolbar() { bool compact = ClientSize.Width < 590; CatalogToolbarChrome.Install(_list, toolbar, _status, _search, _filter, _issue, _sort, _chips, compact, true); toolbar.ColumnStyles[3].Width = _permissions.Can(RolePermission.BorrowReturnBorrow) ? (compact ? 44 : 160) : 0; _issue.Text = compact ? "+" : "+ Borrow Book"; }
+        InstallToolbar(); bool wasCompact = ClientSize.Width < 590;
+        Resize += (_, _) => { bool compact = ClientSize.Width < 590; if (compact != wasCompact) { wasCompact = compact; InstallToolbar(); } };
+        _sort.Configure(new[] { "Newest First", "Oldest First", "Due Date", "Student Name A–Z", "Book Title A–Z" }, () => _sortIndex, i => { _sortIndex = i; Changed(); });
+        AddColumn("BorrowId", "Loan ID", 12, 65); AddColumn("StudentName", "Student", 25, 110); AddColumn("Title", "Book Title", 32, 120); AddColumn("BorrowDate", "Borrow Date", 15, 95, "MMM dd, yyyy"); AddColumn("DueDate", "Due Date", 15, 95, "MMM dd, yyyy");
+        AddFixed("Status", "Status", 90); AddFixed("Actions", "", 55);
+        _grid.ReadOnlyDisplayMode = true; _grid.ShowCellToolTips = true; _grid.DataBindingComplete += (_, _) => _grid.ClearRowSelection();
+        _grid.CellPainting += PaintCell;
+        _grid.CellMouseMove += (_, e) => _grid.Cursor = e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "Actions" ? Cursors.Hand : Cursors.Default;
+        _grid.MouseLeave += (_, _) => _grid.Cursor = Cursors.Default;
+        _grid.CellToolTipTextNeeded += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Rows[e.RowIndex].DataBoundItem is LoanRow row) e.ToolTipText = _grid.Columns[e.ColumnIndex].Name switch { "Actions" => "View Details", "Status" => StatusText(row), _ => "" }; };
+        _grid.CellClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "Actions") OpenRow(e.RowIndex); };
+        _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) OpenRow(e.RowIndex); };
+        _grid.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && _grid.CurrentRow is { } row) { e.Handled = true; e.SuppressKeyPress = true; OpenRow(row.Index); } };
+        _search.TextChanged += (_, _) => Changed(); _filter.SelectionChanged += (_, _) => Changed(); _size.SelectedIndexChanged += (_, _) => Changed();
+        _prev.Click += async (_, _) => { if (_page > 1) { _page--; await ReloadAsync(); } };
+        _next.Click += async (_, _) => { if ((long)_page * PageSize < _total) { _page++; await ReloadAsync(); } };
+        _issue.Click += async (_, _) => await OpenIssueAsync();
+        _debounce.Tick += async (_, _) => { _debounce.Stop(); await ReloadAsync(); };
+        _tips.SetToolTip(_filter, "Filter"); ApplyTheme();
+    }
+    protected override async void OnLoad(EventArgs e) { base.OnLoad(e); await ReloadAsync(); }
+    private static Button ButtonOf(string text, int width) => new CenteredIconButton { TextOnly = true, Text = text, Width = width, Height = 32, Margin = new Padding(0, 4, 4, 4), Cursor = Cursors.Hand };
+    private void AddColumn(string property, string title, float weight, int min, string? format = null)
+    {
+        var c = new DataGridViewTextBoxColumn { Name = property, HeaderText = title, DataPropertyName = property, FillWeight = weight, MinimumWidth = min, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable };
+        if (format is not null) c.DefaultCellStyle.Format = format; _grid.Columns.Add(c);
+    }
+    private void AddFixed(string name, string title, int width) => _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = name, HeaderText = title, Width = width, MinimumWidth = width, AutoSizeMode = DataGridViewAutoSizeColumnMode.None, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.MiddleCenter } });
+    private static string StatusText(LoanRow row) => row.Status == "DueToday" ? "Due Today" : row.Status;
+    private void PaintCell(object? sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.ColumnIndex < 0 || _grid.Rows[e.RowIndex].DataBoundItem is not LoanRow row) return;
+        string name = _grid.Columns[e.ColumnIndex].Name;
+        if (name != "Status" && name != "Actions") return;
+        e.PaintBackground(e.CellBounds, false);
+        var g = e.Graphics; if (g is null) return;
+        Color color = name == "Actions" ? Theme.Colors.Accent : row.Status switch { "Returned" => Theme.Colors.PillGoodText, "Overdue" => Theme.Colors.Danger, "DueToday" => Theme.Mode == ThemeMode.Dark ? Color.FromArgb(251, 191, 100) : Color.FromArgb(154, 77, 0), _ => Theme.Colors.Accent };
+        var previous = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var pen = new Pen(color, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        int x = e.CellBounds.Left + e.CellBounds.Width / 2, y = e.CellBounds.Top + e.CellBounds.Height / 2;
+        if (name == "Actions") g.DrawLines(pen, new[] { new Point(x - 4, y - 7), new Point(x + 3, y), new Point(x - 4, y + 7) });
+        else if (row.Status == "Borrowed") { g.DrawRectangle(pen, x - 6, y - 8, 12, 16); g.DrawLine(pen, x - 3, y + 4, x + 3, y + 4); }
+        else { g.DrawEllipse(pen, x - 9, y - 9, 18, 18); if (row.Status == "Returned") g.DrawLines(pen, new[] { new Point(x - 5, y), new Point(x - 1, y + 4), new Point(x + 6, y - 4) }); else if (row.Status == "DueToday") g.DrawLines(pen, new[] { new Point(x, y - 5), new Point(x, y), new Point(x + 4, y + 2) }); else { g.DrawLine(pen, x, y - 4, x, y + 1); g.DrawEllipse(pen, x, y + 4, 1, 1); } }
+        g.SmoothingMode = previous; e.Handled = true;
+    }
+    private void SelectStatus(int index) => _filter.SetStatusIndex(_filter.StatusIndex == index ? 0 : index);
+    private void Changed() { _page = 1; _debounce.Stop(); _debounce.Start(); }
+    private async Task ReloadAsync()
+    {
+        if (IsDisposed || _details is not null) return;
+        if (_busy) { _reloadPending = true; return; }
+        _busy = true; UpdateActions(); _summary.SetLoading(); _status.Text = "Loading transactions…";
+        try
+        {
+            var result = await _service.SearchAsync(new LoanQuery(_search.Text, Status, Page: _page, PageSize: PageSize, Sort: (LoanSort)_sortIndex));
+            if (IsDisposed) return;
+            _page = result.Page; _total = result.TotalMatches; _grid.DataSource = result.Rows.ToList();
+            _summary.SetValues(result.Summary.Active, result.Summary.DueToday, result.Summary.Overdue, result.Summary.ReturnedToday);
+            _summary.SetSelected(_filter.StatusIndex is 2 or 3 ? _filter.StatusIndex - 1 : -1);
+            _count.Text = _total == 0 ? "Showing 0–0 of 0" : $"Showing {(_page - 1) * PageSize + 1}–{Math.Min(_page * PageSize, _total)} of {_total}";
+            _pageLabel.Text = $"{_page} / {Math.Max(1, (int)Math.Ceiling((double)_total / PageSize))}";
+            _status.Text = $"{_total} transactions match.";
+            var chips = new List<(string Text, Action Remove)>(); if (Status is not null) chips.Add(("Status: " + _filter.StatusOptions[_filter.StatusIndex], _filter.ClearFilters));
+            CatalogToolbarChrome.ShowChips(_list, _chips, chips, _filter.ClearFilters);
+        }
+        catch (Exception ex) { if (!IsDisposed) { _grid.DataSource = null; _total = 0; _summary.SetUnavailable(); _status.Text = "Unable to load transactions. Reopen this page to retry."; _count.Text = "Showing 0–0 of 0"; _pageLabel.Text = "1 / 1"; } System.Diagnostics.Debug.WriteLine(ex); }
+        finally { _busy = false; if (!IsDisposed) { UpdateActions(); if (_reloadPending) { _reloadPending = false; _debounce.Start(); } } }
+    }
+    private void UpdateActions()
+    {
+        _issue.Visible = _permissions.Can(RolePermission.BorrowReturnBorrow); _issue.Enabled = !_busy; _prev.Enabled = !_busy && _page > 1; _next.Enabled = !_busy && (long)_page * PageSize < _total; _grid.Enabled = !_busy;
+    }
+    private void OpenRow(int index) { if (!_busy && _details is null && index >= 0 && index < _grid.Rows.Count && _grid.Rows[index].DataBoundItem is LoanRow row) ShowLoan(row); }
+    private void ShowLoan(LoanRow row)
+    {
+        var editor = new LoanEditorPage("Loan Details", $"Loan #{row.BorrowId} · {StatusText(row)}");
+        editor.AddCard("Student Information", IconChar.UserGraduate, new[] { ("Student ID", row.StudentNo), ("Full Name", row.StudentName) });
+        editor.AddCard("Book Information", IconChar.Book, new[] { ("Title", row.Title), ("ISBN", row.Isbn) });
+        editor.AddCard("Transaction Information", IconChar.Clock, new[] { ("Borrow Date", row.BorrowDate.ToString("MMM dd, yyyy")), ("Due Date", row.DueDate.ToString("MMM dd, yyyy")), ("Return Date", row.ReturnDate?.ToString("MMM dd, yyyy") ?? "—"), ("Remarks", row.Remarks ?? "—"), ("Return Condition", row.ReturnCondition ?? "—"), ("Return Remarks", row.ReturnRemarks ?? "—") });
+        if (row.Status != "Returned" && _permissions.Can(RolePermission.BorrowReturnReturn)) editor.SetAction("Return Book", async () => { await OpenReturnAsync(row); });
+        ShowEditor(editor);
+    }
+    private async Task OpenIssueAsync()
+    {
+        if (_busy || _details is not null) return; _busy = true; UpdateActions();
+        try
+        {
+            var students = await _students.GetAllAsync(); var books = await _books.GetAllAsync(); var statuses = await _books.GetStatusesAsync(); var eligible = statuses.Where(x => x.IsActive && x.IsBorrowable).Select(x => x.Id).ToHashSet(); if (IsDisposed) return;
+            var editor = new LoanEditorPage("Borrow Book", "Choose an active student and an available book.");
+            var student = editor.AddPicker("Student", IconChar.UserGraduate, students.Where(x => x.IsActive).Select(x => (x.StudentId, $"{x.StudentNo} · {x.FirstName} {x.LastName}")));
+            var book = editor.AddPicker("Book", IconChar.Book, books.Where(x => x.IsActive && x.AvailableCopies > 0 && eligible.Contains(x.StatusId)).Select(x => (x.BookId, $"{x.Title} · {x.Isbn} · {x.AvailableCopies} available")));
+            var remarks = editor.AddRemarks();
+            editor.SetAction("Borrow Book", async () => { if (student.SelectedId is not int sid || book.SelectedId is not int bid) throw new InvalidOperationException("Select a student and book from the lists."); await _service.IssueAsync(new(sid, bid, remarks.Text)); await CloseEditorAsync(); LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", "Book borrowed successfully.", false); });
+            ShowEditor(editor);
+        }
+        catch (Exception ex) { if (!IsDisposed) ShowError(ex); }
+        finally { _busy = false; if (!IsDisposed) UpdateActions(); }
+    }
+    private async Task OpenReturnAsync(LoanRow row)
+    {
+        try
+        {
+            var conditions = await _books.GetStatusesAsync(); if (IsDisposed) return;
+            var editor = new LoanEditorPage("Return Book", $"Loan #{row.BorrowId} · {row.StudentName}");
+            editor.AddCard("Loan Information", IconChar.Book, new[] { ("Book Title", row.Title), ("Student ID", row.StudentNo), ("Due Date", row.DueDate.ToString("MMM dd, yyyy")) });
+            var condition = editor.AddPicker("Return Condition", IconChar.CheckCircle, conditions.Where(x => x.IsActive).Select(x => (x.Id, x.Name)));
+            var remarks = editor.AddRemarks();
+            editor.SetAction("Confirm Return", async () => { if (condition.SelectedId is not int id) throw new InvalidOperationException("Select the actual return condition."); await _service.ReturnAsync(new(row.BorrowId, id, remarks.Text)); await CloseEditorAsync(); LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", "Book returned successfully.", false); });
+            ShowEditor(editor);
+        }
+        catch (Exception ex) { if (!IsDisposed) ShowError(ex); }
+    }
+    private void ShowEditor(LoanEditorPage editor)
+    {
+        _details?.Dispose(); _details = editor; _list.Visible = false; editor.Dock = DockStyle.Fill; Controls.Add(editor); editor.BringToFront();
+        editor.BackRequested += async (_, _) => { if (!_busy) await CloseEditorAsync(); };
+        editor.Execute = async action => { if (_busy) return; _busy = true; editor.SetBusy(true); try { await action(); } catch (Exception ex) { if (!IsDisposed) { if (!editor.IsDisposed) editor.SetBusy(false); ShowError(ex); } } finally { _busy = false; if (!editor.IsDisposed) editor.SetBusy(false); if (!IsDisposed && _details is null) await ReloadAsync(); } };
+    }
+    private async Task CloseEditorAsync() { _details?.Dispose(); _details = null; _list.Visible = true; if (!_busy) await ReloadAsync(); }
+    private void ShowError(Exception ex) { System.Diagnostics.Debug.WriteLine(ex); LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", ex is InvalidOperationException or ArgumentException ? ex.Message : "The operation could not be completed. Reopen the page and retry.", true); }
+    protected override void ApplyTheme()
+    {
+        base.ApplyTheme(); var c = Theme.Colors; _list.BackColor = c.Background; _title.ForeColor = c.Text; _status.ForeColor = _count.ForeColor = c.TextMuted; _pageLabel.ForeColor = c.Text; _title.Font = Theme.Title; _count.AutoEllipsis = true; _status.Font = Theme.Caption; _count.Font = Theme.Body; _pageLabel.Font = Theme.Body;
+        foreach (var b in new[] { _issue, _prev, _next }) { b.Font = Theme.BodyStrong; SemanticActionStyle.Apply(b, b == _issue ? SemanticAction.Accent : SemanticAction.Neutral); }
+        _grid.ApplyTheme(); _grid.ClearRowSelection(); _filter.ApplyTheme(); _size.ApplyTheme(); _sort.ApplyTheme();
+    }
+    protected override void Dispose(bool disposing) { if (disposing) { _debounce.Dispose(); _tips.Dispose(); } base.Dispose(disposing); }
+}
