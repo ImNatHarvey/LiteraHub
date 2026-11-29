@@ -20,7 +20,7 @@ internal sealed class LoanEditorPage : ThemedUserControl
     private readonly Button _cancel = new CenteredIconButton { TextOnly = true, Text = "Cancel" }, _action = new CenteredIconButton { TextOnly = true }, _unused1 = new() { Visible = false }, _unused2 = new() { Visible = false };
     private readonly ScrollHost _scroll = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly Panel _body = new() { Height = 1, Margin = Padding.Empty };
-    private readonly List<(ThemedSectionCard Card, Control Content, int Height)> _cards = new();
+    private readonly List<(ThemedSectionCard Card, Control Content, int Height, string Heading)> _cards = new();
     private Func<Task>? _actionHandler;
     private bool _arranging, _busy;
     private Func<bool>? _canSubmit;
@@ -279,7 +279,7 @@ internal sealed class LoanEditorPage : ThemedUserControl
         content.Anchor = AnchorStyles.Top | AnchorStyles.Left;
         var card = new ThemedSectionCard(new Label { Text = heading, UseMnemonic = false }, icon);
         card.AddFields(content);
-        _cards.Add((card, content, height));
+        _cards.Add((card, content, height, heading));
         _body.Controls.Add(card);
         Arrange();
         ApplyTheme();
@@ -302,38 +302,54 @@ internal sealed class LoanEditorPage : ThemedUserControl
                 int viewport = Math.Max(0, _scroll.ClientSize.Height);
                 int y = 0;
 
-                for (int i = 0; i < _cards.Count; i += cols)
+                bool useStackedLastCard = cols == 3 && _cards.Count == 4
+                    && _cards[2].Heading == "Choose Action" && _cards[3].Heading == "Remarks (Optional)";
+                if (useStackedLastCard)
                 {
-                    var row = _cards.Skip(i).Take(cols).ToArray();
-                    int rowHeight = row.Max(item => item.Height + 64);
-                    if (preferThree && _cards.Count <= cols)
-                        rowHeight = Math.Max(rowHeight, viewport - 2);
-                    else if ((_isCopyDetails || _isCopyInspection) && cols == 2)
-                        rowHeight = Math.Max(rowHeight, viewport);
-                    else if (_isBorrow && cols == 2 && i == 0)
-                        rowHeight = Math.Max(rowHeight, viewport - 180);
+                    int colHeight = Math.Max(viewport - 2, Math.Max(_cards[0].Height + 64, Math.Max(_cards[1].Height + 64, (_cards[2].Height + 64) + (_cards[3].Height + 64) + gap)));
+                    int thirdWidth = Math.Max(1, width - 2 * (cardWidth + gap));
+                    int stackBottomHeight = Math.Max(_cards[3].Height + 64, (colHeight - gap) / 2);
+                    stackBottomHeight = Math.Min(stackBottomHeight, colHeight - gap - (_cards[2].Height + 64));
+                    int stackTopHeight = colHeight - gap - stackBottomHeight;
+                    if (stackTopHeight + gap + stackBottomHeight > colHeight)
+                        colHeight = stackTopHeight + gap + stackBottomHeight;
 
-                    for (int j = 0; j < row.Length; j++)
+                    LayoutCard(_cards[0], 0, y, cardWidth, colHeight, metrics, false);
+                    LayoutCard(_cards[1], cardWidth + gap, y, cardWidth, colHeight, metrics, false);
+                    LayoutCard(_cards[2], (cardWidth + gap) * 2, y, thirdWidth, stackTopHeight, metrics, true);
+                    LayoutCard(_cards[3], (cardWidth + gap) * 2, y + stackTopHeight + gap, thirdWidth, stackBottomHeight, metrics, true);
+                    y += colHeight + gap;
+                }
+                else
+                {
+                    for (int i = 0; i < _cards.Count; i += cols)
                     {
-                        var item = row[j];
-                        int w = j == row.Length - 1 && row.Length == cols ? width - j * (cardWidth + gap) : cardWidth;
-                        int left = j * (cardWidth + gap);
-                        if (_isCopyDetails && cols == 2 && row.Length == 2)
+                        var row = _cards.Skip(i).Take(cols).ToArray();
+                        int rowHeight = row.Max(item => item.Height + 64);
+                        if (preferThree && _cards.Count <= cols)
+                            rowHeight = Math.Max(rowHeight, viewport - 2);
+                        else if ((_isCopyDetails || _isCopyInspection) && cols == 2)
+                            rowHeight = Math.Max(rowHeight, viewport);
+                        else if (_isBorrow && cols == 2 && i == 0)
+                            rowHeight = Math.Max(rowHeight, viewport - 180);
+
+                        for (int j = 0; j < row.Length; j++)
                         {
-                            int infoWidth = (width - gap) * 40 / 100;
-                            left = j == 0 ? 0 : infoWidth + gap;
-                            w = j == 0 ? infoWidth : width - left;
+                            var item = row[j];
+                            int w = j == row.Length - 1 && row.Length == cols ? width - j * (cardWidth + gap) : cardWidth;
+                            int left = j * (cardWidth + gap);
+                            if (_isCopyDetails && cols == 2 && row.Length == 2)
+                            {
+                                int infoWidth = (width - gap) * 40 / 100;
+                                left = j == 0 ? 0 : infoWidth + gap;
+                                w = j == 0 ? infoWidth : width - left;
+                            }
+                            if (preferThree && cols == 2 && row.Length == 1)
+                                w = width;
+                            LayoutCard(item, left, y, w, rowHeight, metrics, false);
                         }
-                        if (preferThree && cols == 2 && row.Length == 1)
-                            w = width;
-                        item.Card.SetBounds(left, y, w, rowHeight);
-                        int top = item.Card.ArrangeHeading(w, metrics.Padding);
-                        bool expandContent = _isBorrow || _isCopyInspection || (_isCopyDetails && i + j == 1) || (_isReturn && item.Content is LoanPicker or ThemedTextField or TableLayoutPanel);
-                        if (_isDetails)
-                            expandContent = item.Content is ThemedDataGridView;
-                        item.Content.SetBounds(metrics.Padding, top, Math.Max(1, w - 2 * metrics.Padding), expandContent ? Math.Max(item.Height, rowHeight - top - 16) : item.Height);
+                        y += rowHeight + gap;
                     }
-                    y += rowHeight + gap;
                 }
 
                 _body.Height = Math.Max(1, y - gap);
@@ -343,6 +359,19 @@ internal sealed class LoanEditorPage : ThemedUserControl
             }
         }
         finally { _arranging = false; }
+    }
+
+    private void LayoutCard((ThemedSectionCard Card, Control Content, int Height, string Heading) item, int left, int top, int width, int height, ResponsiveSectionLayout metrics, bool stretchContent)
+    {
+        item.Card.SetBounds(left, top, width, height);
+        int contentTop = item.Card.ArrangeHeading(width, metrics.Padding);
+        bool expandContent = stretchContent || item.Content is LoanPicker or ThemedDataGridView or ThemedTextField
+            || (_isReturn && item.Heading == "Return Information")
+            || (_isBorrow && item.Heading == "Loan Information" && item.Content is TableLayoutPanel && item.Height == 270)
+            || _isCopyInspection;
+        if (_isCopyDetails && item.Heading == "Copy History")
+            expandContent = true;
+        item.Content.SetBounds(metrics.Padding, contentTop, Math.Max(1, width - 2 * metrics.Padding), expandContent ? Math.Max(item.Height, height - contentTop - 16) : item.Height);
     }
 
     protected override void ApplyTheme()

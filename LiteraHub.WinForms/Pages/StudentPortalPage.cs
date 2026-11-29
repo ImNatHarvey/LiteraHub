@@ -520,7 +520,7 @@ internal sealed class StudentPortalPage : ThemedUserControl
                         ("Total Copies", book.TotalCopies.ToString()),
                         ("Available Copies", book.AvailableCopies.ToString()),
                         ("Unassessed Copies", book.UnassessedCopies.ToString()),
-                        ("Provisional Copies", book.ProvisionalCopies.ToString())
+                        ("Verified Copies", Math.Max(0, book.TotalCopies - book.ProvisionalCopies).ToString())
                     });
                     page.SetAction("Request Book", async () =>
                     {
@@ -769,7 +769,8 @@ internal sealed class StudentPortalPage : ThemedUserControl
     {
         "Returned" or "Approved" or "Read" or "Available" or "Settled" or "Picked Up" => Theme.Colors.PillGoodText,
         "Overdue" or "Rejected" or "Cancelled" or "Expired" or "Unavailable" => Theme.Colors.Danger,
-        "Due Today" or "Pending" or "Outstanding" or "Ready" or "Unread" => Theme.Mode == ThemeMode.Dark ? Color.FromArgb(251, 191, 100) : Color.FromArgb(154, 77, 0),
+        "Ready" => Theme.Colors.Accent,
+        "Due Today" or "Pending" or "Outstanding" or "Unread" => Theme.Mode == ThemeMode.Dark ? Color.FromArgb(251, 191, 100) : Color.FromArgb(154, 77, 0),
         _ => Theme.Colors.Accent
     };
 
@@ -790,9 +791,12 @@ internal sealed class StudentPortalPage : ThemedUserControl
                 g.DrawEllipse(pen, x - 9, y - 9, 18, 18);
                 g.DrawLines(pen, new[] { new Point(x - 5, y), new Point(x - 1, y + 4), new Point(x + 6, y - 4) });
                 break;
+            case "Ready":
+                g.DrawRectangle(pen, x - 8, y - 8, 16, 16);
+                g.DrawLines(pen, new[] { new Point(x - 4, y), new Point(x - 1, y + 3), new Point(x + 5, y - 4) });
+                break;
             case "Due Today":
             case "Pending":
-            case "Ready":
             case "Outstanding":
             case "Unread":
                 g.DrawEllipse(pen, x - 9, y - 9, 18, 18);

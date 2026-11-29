@@ -283,7 +283,8 @@ public sealed class ThemedStudentsFilterSort : IconButton
             Option(statuses[i], _customStatuses is null ? statusIcons[i] : statuses[i] switch
             {
                 "All" => "all",
-                "Pending" or "Ready" or "Outstanding" or "Due Today" or "Unread" => "clock",
+                "Pending" or "Outstanding" or "Due Today" or "Unread" => "clock",
+                "Ready" => "ready",
                 "Approved" or "Picked Up" or "Settled" or "Available" or "Read" or "Returned" => "active",
                 "Rejected" or "Cancelled" or "Expired" or "Unavailable" or "Overdue" => "rejected",
                 "Borrowed" => "loan",
@@ -419,7 +420,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
                     new Rectangle(Width - 53, 0, 14, Height), c.Text,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             int x = Width - 24, y = Height / 2;
-            Color ink = _icon == "active" ? c.PillGoodText
+            Color ink = _icon == "ready" ? c.Accent : _icon == "active" ? c.PillGoodText
                 : _icon is "inactive" or "rejected" or "overdue" ? c.Danger : _icon == "clock" ? (Theme.Mode == ThemeMode.Dark ? Color.FromArgb(251, 191, 100) : Color.FromArgb(154, 77, 0)) : c.TextMuted;
             using var pen = new Pen(ink, 1.8f)
             {
@@ -444,6 +445,10 @@ public sealed class ThemedStudentsFilterSort : IconButton
                     g.DrawEllipse(pen, x - 8, y - 8, 16, 16);
                     g.DrawLine(pen, x, y - 4, x, y + 1);
                     g.DrawEllipse(pen, x, y + 4, 1, 1);
+                    break;
+                case "ready":
+                    g.DrawRectangle(pen, x - 8, y - 8, 16, 16);
+                    g.DrawLines(pen, new[] { new Point(x - 4, y), new Point(x - 1, y + 3), new Point(x + 5, y - 4) });
                     break;
                 case "clock":
                     g.DrawEllipse(pen, x - 8, y - 8, 16, 16);

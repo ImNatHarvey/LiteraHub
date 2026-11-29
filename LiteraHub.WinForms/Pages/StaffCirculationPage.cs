@@ -160,10 +160,34 @@ internal sealed class StaffCirculationPage : ThemedUserControl
     {
         if (e.RowIndex < 0 || e.ColumnIndex < 0 || _grid.Rows[e.RowIndex].DataBoundItem is not Row row) return; string name = _grid.Columns[e.ColumnIndex].Name; if (name is not ("Status" or "Actions")) return;
         e.PaintBackground(e.CellBounds, false); var g = e.Graphics; if (g is null) return; var c = Theme.Colors; int x = e.CellBounds.Left + e.CellBounds.Width / 2, y = e.CellBounds.Top + e.CellBounds.Height / 2;
-        bool good = row.Status is "Approved" or "Picked Up" or "Settled", waiting = row.Status is "Pending" or "Ready" or "Outstanding"; Color color = name == "Actions" ? c.Accent : good ? c.PillGoodText : waiting ? (Theme.Mode == ThemeMode.Dark ? Color.FromArgb(251, 191, 100) : Color.FromArgb(154, 77, 0)) : c.Danger;
+        bool good = row.Status is "Approved" or "Picked Up" or "Settled";
+        bool ready = row.Status == "Ready";
+        bool waiting = row.Status is "Pending" or "Outstanding";
+        Color waitingColor = Theme.Mode == ThemeMode.Dark ? Color.FromArgb(251, 191, 100) : Color.FromArgb(154, 77, 0);
+        Color color = name == "Actions" ? c.Accent : good ? c.PillGoodText : ready ? c.Accent : waiting ? waitingColor : c.Danger;
         var old = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias; using var pen = new Pen(color, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         if (name == "Actions") g.DrawLines(pen, new[] { new Point(x - 4, y - 7), new Point(x + 3, y), new Point(x - 4, y + 7) });
-        else { g.DrawEllipse(pen, x - 9, y - 9, 18, 18); if (good) g.DrawLines(pen, new[] { new Point(x - 5, y), new Point(x - 1, y + 4), new Point(x + 6, y - 4) }); else if (waiting) g.DrawLines(pen, new[] { new Point(x, y - 5), new Point(x, y), new Point(x + 4, y + 2) }); else { g.DrawLine(pen, x - 4, y - 4, x + 4, y + 4); g.DrawLine(pen, x + 4, y - 4, x - 4, y + 4); } }
+        else if (good)
+        {
+            g.DrawEllipse(pen, x - 9, y - 9, 18, 18);
+            g.DrawLines(pen, new[] { new Point(x - 5, y), new Point(x - 1, y + 4), new Point(x + 6, y - 4) });
+        }
+        else if (ready)
+        {
+            g.DrawRectangle(pen, x - 8, y - 8, 16, 16);
+            g.DrawLines(pen, new[] { new Point(x - 4, y), new Point(x - 1, y + 3), new Point(x + 5, y - 4) });
+        }
+        else if (waiting)
+        {
+            g.DrawEllipse(pen, x - 9, y - 9, 18, 18);
+            g.DrawLines(pen, new[] { new Point(x, y - 5), new Point(x, y), new Point(x + 4, y + 2) });
+        }
+        else
+        {
+            g.DrawEllipse(pen, x - 9, y - 9, 18, 18);
+            g.DrawLine(pen, x - 4, y - 4, x + 4, y + 4);
+            g.DrawLine(pen, x + 4, y - 4, x - 4, y + 4);
+        }
         g.SmoothingMode = old; e.Handled = true;
     }
     private async Task OpenDetailsAsync(Row row)

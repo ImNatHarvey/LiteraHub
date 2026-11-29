@@ -241,7 +241,7 @@ public sealed class BorrowReturnPage : ThemedUserControl
             var conditions = await _books.GetStatusesAsync(); if (IsDisposed) return;
             var editor = new LoanEditorPage("Return Book", $"Loan #{row.BorrowId} · {row.StudentName}");
             editor.AddCard("Loan Information", IconChar.Book, new[] { ("Book Title", row.Title), ("Physical Copy", row.CopyNumber), ("Student ID", row.StudentNo), ("Due Date", row.DueDate.ToString("MMM dd, yyyy")) });
-            var condition = editor.AddPicker("Return Condition", IconChar.CheckCircle, conditions.Where(x => x.IsActive).Select(x => (x.Id, x.Name + (x.IsBorrowable ? " · Borrowable" : " · Withhold from lending"))));
+            var condition = editor.AddPicker("Return Condition", IconChar.CheckCircle, conditions.Where(x => x.IsActive).Select(x => (x.Id, x.Name + (x.IsBorrowable ? " · Borrowable" : " · Withhold from lending"))), showSearch: false);
             var notes = editor.AddReturnNotes();
             editor.SetAction("Confirm Return", async () => { if (condition.SelectedId is not int id) throw new InvalidOperationException("Select the actual return condition."); await _service.ReturnAsync(new(row.BorrowId, id, notes.Remarks.Text, notes.Defects.Text)); await CloseEditorAsync(); LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", "Book returned successfully.", false); });
             editor.RequireSelection(() => condition.SelectedId.HasValue, condition);
