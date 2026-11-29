@@ -16,7 +16,9 @@ internal sealed class LoanEditorPage : ThemedUserControl
     private Func<Task>? _actionHandler;
     private bool _arranging, _busy;
     private Func<bool>? _canSubmit;
-    private bool _isBorrow;
+    private readonly bool _isBorrow;
+    private readonly bool _isDetails;
+    private readonly bool _isReturn;
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Func<Func<Task>, Task>? Execute { get; set; }
@@ -24,6 +26,8 @@ internal sealed class LoanEditorPage : ThemedUserControl
     public LoanEditorPage(string title, string subtitle)
     {
         _isBorrow = title == "Borrow Book";
+        _isDetails = title == "Loan Details";
+        _isReturn = title == "Return Book";
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(16) };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 98)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
@@ -72,8 +76,8 @@ internal sealed class LoanEditorPage : ThemedUserControl
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); int row = 0;
         foreach (var field in fields)
         {
-            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 25)); panel.Controls.Add(new Label { Text = field.Label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, row++);
-            int height = field.Label.Contains("Remarks") ? 70 : 40;
+            panel.RowStyles.Add(new RowStyle(SizeType.Absolute, _isDetails ? 21 : 25)); panel.Controls.Add(new Label { Text = field.Label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, row++);
+            int height = field.Label.Contains("Remarks") ? (_isDetails ? 58 : 70) : (_isDetails ? 34 : 40);
             panel.RowStyles.Add(new RowStyle(SizeType.Absolute, height + 6));
             var value = new Label { Text = field.Value, Dock = DockStyle.Fill, Padding = new Padding(12, 7, 12, 7), Margin = new Padding(0, 0, 0, 6), AutoEllipsis = true, Tag = "value" };
             value.Paint += (_, e) => { using var pen = new Pen(Theme.Colors.Border); e.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, value.Width - 1), Math.Max(0, value.Height - 1)); };
@@ -104,7 +108,7 @@ internal sealed class LoanEditorPage : ThemedUserControl
             for (int pass = 0; pass < 3; pass++)
             {
                 int width = Math.Max(1, _body.ClientSize.Width);
-                int cols = _isBorrow && width >= 870 ? 3 : width >= 620 ? 2 : 1;
+                int cols = (_isBorrow || _isDetails || _isReturn) && width >= 870 ? 3 : width >= 620 ? 2 : 1;
                 int gap = 12; int cardWidth = Math.Max(1, (width - (cols - 1) * gap) / cols);
                 int viewport = Math.Max(0, _scroll.ClientSize.Height);
                 int y = 0;
@@ -112,15 +116,16 @@ internal sealed class LoanEditorPage : ThemedUserControl
                 {
                     var row = _cards.Skip(i).Take(cols).ToArray();
                     int rowHeight = row.Max(item => item.Height + 64);
-                    if (_isBorrow && cols == 3) rowHeight = Math.Max(rowHeight, viewport);
+                    if ((_isBorrow || _isDetails || _isReturn) && cols == 3) rowHeight = Math.Max(rowHeight, viewport);
                     else if (_isBorrow && cols == 2 && i == 0) rowHeight = Math.Max(rowHeight, viewport - 180);
                     for (int j = 0; j < row.Length; j++)
                     {
                         var item = row[j]; int w = j == row.Length - 1 && row.Length == cols ? width - j * (cardWidth + gap) : cardWidth;
-                        if (_isBorrow && cols == 2 && row.Length == 1) w = width;
+                        if ((_isBorrow || _isDetails || _isReturn) && cols == 2 && row.Length == 1) w = width;
                         item.Card.SetBounds(j * (cardWidth + gap), y, w, rowHeight);
                         int top = item.Card.ArrangeHeading(w, 16);
-                        item.Content.SetBounds(16, top, Math.Max(1, w - 32), _isBorrow ? Math.Max(item.Height, rowHeight - top - 16) : item.Height);
+                        bool expandContent = _isBorrow || (_isReturn && item.Content is LoanPicker or ThemedTextField);
+                        item.Content.SetBounds(16, top, Math.Max(1, w - 32), expandContent ? Math.Max(item.Height, rowHeight - top - 16) : item.Height);
                     }
                     y += rowHeight + gap;
                 }

@@ -14,6 +14,9 @@ public sealed class ThemedBooksFilterSort : IconButton
 {
     private Form? _popup;
     private readonly List<string> _categories = new();
+    // Keep the original Good/Damaged indexes stable; append new classifications.
+    private static readonly string[] ConditionNames = { "All Conditions", "Good", "Damaged", "Fair", "Poor", "Unusable" };
+    public string GetConditionName() => ConditionNames[Math.Clamp(ConditionIndex, 0, ConditionNames.Length - 1)];
     public int StatusIndex { get; private set; }
     public int CategoryIndex { get; private set; }
     public int ConditionIndex { get; private set; }
@@ -333,16 +336,16 @@ public sealed class ThemedBooksFilterSort : IconButton
 
         Heading("CONDITION");
         Option(ConditionIndex == 0 ? "Select Condition" :
-            "Condition: " + (ConditionIndex == 1 ? "Good" : "Damaged"),
+            "Condition: " + GetConditionName(),
             "submenu", ConditionIndex > 0, () => { },
             child: true, openChild: anchor =>
             {
-                string[] names = { "All Conditions", "Good", "Damaged" };
+                string[] names = ConditionNames;
                 var choices = new List<(string, string, bool, Action)>();
                 for (int i = 0; i < names.Length; i++)
                 {
                     int index = i;
-                    choices.Add((names[i], i == 0 ? "all" : i == 1 ? "active" : "inactive",
+                    choices.Add((names[i], i == 0 ? "all" : (i is 1 or 3) ? "active" : "inactive",
                         ConditionIndex == index, () => ConditionIndex = index));
                 }
                 OpenSubmenu(anchor, "CONDITION", choices);

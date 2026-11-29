@@ -166,9 +166,9 @@ public sealed class BorrowReturnPage : ThemedUserControl
     private void ShowLoan(LoanRow row)
     {
         var editor = new LoanEditorPage("Loan Details", $"Loan #{row.BorrowId} · {StatusText(row)}");
-        editor.AddCard("Student Information", IconChar.UserGraduate, new[] { ("Student ID", row.StudentNo), ("Full Name", row.StudentName) });
-        editor.AddCard("Book Information", IconChar.Book, new[] { ("Title", row.Title), ("ISBN", row.Isbn) });
-        editor.AddCard("Transaction Information", IconChar.Clock, new[] { ("Borrow Date", row.BorrowDate.ToString("MMM dd, yyyy")), ("Due Date", row.DueDate.ToString("MMM dd, yyyy")), ("Return Date", row.ReturnDate?.ToString("MMM dd, yyyy") ?? "—"), ("Remarks", row.Remarks ?? "—"), ("Return Condition", row.ReturnCondition ?? "—"), ("Return Remarks", row.ReturnRemarks ?? "—") });
+        editor.AddCard("Student Information", IconChar.UserGraduate, new[] { ("Student ID", row.StudentNo), ("Full Name", row.StudentName), ("Borrow Remarks", row.Remarks ?? "—") });
+        editor.AddCard("Book Information", IconChar.Book, new[] { ("Title", row.Title), ("ISBN", row.Isbn), ("Return Condition", row.ReturnCondition ?? "—"), ("Return Remarks", row.ReturnRemarks ?? "—") });
+        editor.AddCard("Transaction Information", IconChar.Clock, new[] { ("Loan ID", row.BorrowId.ToString()), ("Status", StatusText(row)), ("Borrow Date", row.BorrowDate.ToString("MMM dd, yyyy")), ("Due Date", row.DueDate.ToString("MMM dd, yyyy")), ("Return Date", row.ReturnDate?.ToString("MMM dd, yyyy") ?? "—") });
         if (row.Status != "Returned" && _permissions.Can(RolePermission.BorrowReturnReturn)) editor.SetAction("Return Book", async () => { await OpenReturnAsync(row); });
         ShowEditor(editor);
     }
@@ -196,7 +196,7 @@ public sealed class BorrowReturnPage : ThemedUserControl
             var conditions = await _books.GetStatusesAsync(); if (IsDisposed) return;
             var editor = new LoanEditorPage("Return Book", $"Loan #{row.BorrowId} · {row.StudentName}");
             editor.AddCard("Loan Information", IconChar.Book, new[] { ("Book Title", row.Title), ("Student ID", row.StudentNo), ("Due Date", row.DueDate.ToString("MMM dd, yyyy")) });
-            var condition = editor.AddPicker("Return Condition", IconChar.CheckCircle, conditions.Where(x => x.IsActive).Select(x => (x.Id, x.Name)));
+            var condition = editor.AddPicker("Return Condition", IconChar.CheckCircle, conditions.Where(x => x.IsActive).Select(x => (x.Id, x.Name + (x.IsBorrowable ? " · Borrowable" : " · Withhold from lending"))));
             var remarks = editor.AddRemarks();
             editor.SetAction("Confirm Return", async () => { if (condition.SelectedId is not int id) throw new InvalidOperationException("Select the actual return condition."); await _service.ReturnAsync(new(row.BorrowId, id, remarks.Text)); await CloseEditorAsync(); LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", "Book returned successfully.", false); });
             editor.RequireSelection(() => condition.SelectedId.HasValue, condition);

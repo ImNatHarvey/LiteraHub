@@ -921,13 +921,13 @@ public sealed class BooksPage : ThemedUserControl
              Contains(book.StatusName, query)))
             .ToList();
 
-        if (_filter.ConditionIndex == 1)
+        if (_filter.ConditionIndex != 0)
+        {
+            string condition = _filter.GetConditionName();
             filtered = filtered.Where(b =>
-                string.Equals(b.StatusName, "Good", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(b.StatusName, "Good Condition", StringComparison.OrdinalIgnoreCase)).ToList();
-        else if (_filter.ConditionIndex == 2)
-            filtered = filtered.Where(b =>
-                string.Equals(b.StatusName, "Damaged", StringComparison.OrdinalIgnoreCase)).ToList();
+                string.Equals(b.StatusName, condition, StringComparison.OrdinalIgnoreCase) ||
+                (condition == "Good" && string.Equals(b.StatusName, "Good Condition", StringComparison.OrdinalIgnoreCase))).ToList();
+        }
 
         if (_filter.SelectedCategories.Count > 0)
             filtered = filtered.Where(b =>
@@ -1128,7 +1128,7 @@ public sealed class BooksPage : ThemedUserControl
         if (_filter.StatusIndex != 0)
             chips.Add((_filter.StatusIndex == 1 ? "Record: Active" : "Record: Archived", _filter.ClearStatus));
         if (_filter.ConditionIndex != 0)
-            chips.Add((_filter.ConditionIndex == 1 ? "Condition: Good" : "Condition: Damaged", _filter.ClearCondition));
+            chips.Add(("Condition: " + _filter.GetConditionName(), _filter.ClearCondition));
         if (_filter.AvailabilityIndex != 0)
             chips.Add((_filter.AvailabilityIndex == 1 ? "Available" : "Unavailable", _filter.ClearAvailability));
         foreach (var name in _filter.SelectedCategories.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))

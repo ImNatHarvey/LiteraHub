@@ -94,7 +94,19 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
                 AND ReturnDate IS NULL AND BorrowDate<=@today;
             """, new { input.BorrowId, input.ConditionStatusId, identity.StudentId, identity.BookId, today, remarks, actor.UserId }, tx);
         if (changed != 1) throw new InvalidOperationException("Loan is already returned or cannot be returned today.");
-        if (borrowable.Value && await db.ExecuteAsync("UPDATE dbo.Books SET AvailableCopies=AvailableCopies+1 WHERE BookId=@BookId AND AvailableCopies<TotalCopies", identity, tx) != 1)
+        // A one-copy title has no ambiguity about the returned physical copy.
+        // For multi-copy titles the aggregate condition remains unchanged until
+        // individual-copy tracking is introduced. Never mark every copy damaged.
+        if (book.TotalCopies == 1)
+        {
+            int affected = await db.ExecuteAsync("""
+                UPDATE dbo.Books SET StatusId=@ConditionStatusId,
+                    AvailableCopies=CASE WHEN @borrowable=1 THEN AvailableCopies+1 ELSE AvailableCopies END
+                WHERE BookId=@BookId AND TotalCopies=1 AND AvailableCopies=0;
+                """, new { identity.BookId, input.ConditionStatusId, borrowable = borrowable.Value }, tx);
+            if (affected != 1) throw new InvalidOperationException("Return conflicts with inventory.");
+        }
+        else if (borrowable.Value && await db.ExecuteAsync("UPDATE dbo.Books SET AvailableCopies=AvailableCopies+1 WHERE BookId=@BookId AND AvailableCopies<TotalCopies", identity, tx) != 1)
             throw new InvalidOperationException("Return conflicts with inventory.");
         var closedRenewals = await db.QueryAsync<int>("""
             UPDATE dbo.LoanRenewals SET Status=N'Cancelled',ReviewedAt=SYSUTCDATETIME(),ReviewerUserId=@UserId

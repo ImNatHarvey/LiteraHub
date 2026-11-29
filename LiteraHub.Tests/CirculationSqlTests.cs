@@ -32,6 +32,7 @@ public sealed class CirculationSqlTests(ITestOutputHelper output)
             Name = database
         }, hasher, (_, _) => true);
         Assert.Contains(17, boot.AppliedVersions);
+        Assert.Contains(22, boot.AppliedVersions);
         var factory = new Factory(boot.ConnectionString);
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         int owner = await db.QuerySingleAsync<int>("UPDATE dbo.Users SET MustChangePassword=0 OUTPUT INSERTED.UserId WHERE IsSystemOwner=1;");
@@ -75,6 +76,29 @@ public sealed class CirculationSqlTests(ITestOutputHelper output)
         Assert.Equal(good, await db.QuerySingleAsync<int>("SELECT StatusId FROM dbo.Books WHERE BookId=@multiple", new { multiple }));
         await Assert.ThrowsAsync<InvalidOperationException>(() => repo.IssueAsync(new(a, multiple)));
         Assert.Equal(4, await db.QuerySingleAsync<int>("SELECT COUNT(*) FROM dbo.ActivityAudit WHERE Module=N'Circulation'"));
+        // Fair cover wear remains readable and eligible. Poor and Unusable are
+        // deliberately blocked until per-copy inspection/consent is integrated.
+        int fair = await db.QuerySingleAsync<int>("SELECT StatusId FROM dbo.BookStatuses WHERE Name=N'Fair' AND IsActive=1 AND IsBorrowable=1");
+        Assert.Equal(2, await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BookStatuses WHERE Name IN(N'Poor',N'Unusable') AND IsActive=1 AND IsBorrowable=0"));
+        int fairLoan = await repo.IssueAsync(new(b, last));
+        await repo.ReturnAsync(new(fairLoan, fair, "Worn cover; complete readable pages."));
+        Assert.Equal(fair, await db.QuerySingleAsync<int>("SELECT StatusId FROM dbo.Books WHERE BookId=@last", new { last }));
+        Assert.Equal(1, await db.QuerySingleAsync<int>("SELECT AvailableCopies FROM dbo.Books WHERE BookId=@last", new { last }));
+        int damageLoan = await repo.IssueAsync(new(b, last));
+        await repo.ReturnAsync(new(damageLoan, damaged, "Returned with damage."));
+        Assert.Equal(damaged, await db.QuerySingleAsync<int>("SELECT StatusId FROM dbo.Books WHERE BookId=@last", new { last }));
+        Assert.Equal(0, await db.QuerySingleAsync<int>("SELECT AvailableCopies FROM dbo.Books WHERE BookId=@last", new { last }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => repo.IssueAsync(new(b, last)));
+        int withheld = await MakeBook("9780000000003", 1);
+        foreach (string condition in new[] { "Poor", "Unusable" })
+        {
+            // Deliberately leave positive aggregate stock in this isolated fixture
+            // to ensure condition eligibility, rather than quantity, blocks issue.
+            await db.ExecuteAsync("UPDATE dbo.Books SET StatusId=(SELECT StatusId FROM dbo.BookStatuses WHERE Name=@condition) WHERE BookId=@withheld", new { condition, withheld });
+            await Assert.ThrowsAsync<InvalidOperationException>(() => repo.IssueAsync(new(b, withheld)));
+            Assert.Equal(1, await db.QuerySingleAsync<int>("SELECT AvailableCopies FROM dbo.Books WHERE BookId=@withheld", new { withheld }));
+        }
+        Assert.Equal(8, await db.QuerySingleAsync<int>("SELECT COUNT(*) FROM dbo.ActivityAudit WHERE Module=N'Circulation'"));
         session.SignIn(new UserSession(owner, "admin", "Borrower", a));
         await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.SearchAsync(new()));
         await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.IssueAsync(new(b, multiple)));

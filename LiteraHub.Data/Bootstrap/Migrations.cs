@@ -27,6 +27,7 @@ internal static class Migrations
         new Migration(19, "Add renewal requests and FIFO queue indexing", V19()),
         new Migration(20, "Add fine policy snapshots, ledger and student notifications", V20()),
         new Migration(21, "Add deadline-specific circulation reminders", V21()),
+        new Migration(22, "Add conservative physical condition classifications", V22()),
     };
 
     private static string Index(string name, string table, string columns) =>
@@ -771,6 +772,15 @@ internal static class Migrations
         """
         INSERT dbo.Settings(SettingKey,SettingValue) SELECT N'AutoAllocateReservations',N'0'
         WHERE NOT EXISTS (SELECT 1 FROM dbo.Settings WHERE SettingKey=N'AutoAllocateReservations');
+        """
+    };
+    private static string[] V22() => new[]
+    {
+        """
+        INSERT dbo.BookStatuses(Name,IsBorrowable,IsActive)
+        SELECT v.Name,v.IsBorrowable,1
+        FROM (VALUES (N'Fair',1),(N'Poor',0),(N'Unusable',0)) v(Name,IsBorrowable)
+        WHERE NOT EXISTS (SELECT 1 FROM dbo.BookStatuses s WHERE s.Name=v.Name);
         """
     };
 }
