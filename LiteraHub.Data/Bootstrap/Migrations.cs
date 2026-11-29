@@ -24,6 +24,7 @@ internal static class Migrations
         new Migration(16, "Track student record-linked account disablement", V16()),
         new Migration(17, "Enforce loan lifecycle and record return metadata", V17()),
         new Migration(18, "Add transactional book requests and reservations", V18()),
+        new Migration(19, "Add renewal requests and FIFO queue indexing", V19()),
     };
 
     private static string Index(string name, string table, string columns) =>
@@ -664,6 +665,32 @@ internal static class Migrations
                 AND EXISTS(SELECT 1 FROM dbo.BookRequests r WHERE r.BookId=b.BookId AND r.Status=N'Ready'))
                 THROW 51019, 'Release active reservations before archiving or changing book condition.', 1;
         END;
+        """
+    };
+    private static string[] V19() => new[]
+    {
+        """
+        CREATE TABLE dbo.LoanRenewals (
+            RenewalId INT IDENTITY PRIMARY KEY,
+            BorrowId INT NOT NULL REFERENCES dbo.BorrowReturns(BorrowId),
+            Status NVARCHAR(12) NOT NULL DEFAULT N'Pending',
+            OriginalDueDate DATE NOT NULL,
+            ExtensionDays INT NOT NULL CHECK (ExtensionDays BETWEEN 1 AND 365),
+            NewDueDate DATE NULL,
+            SubmittedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+            ReviewedAt DATETIME2 NULL,
+            ReviewerUserId INT NULL,
+            CONSTRAINT CK_LoanRenewals_State CHECK (
+                (Status=N'Pending' AND ReviewedAt IS NULL AND ReviewerUserId IS NULL AND NewDueDate IS NULL)
+                OR (Status=N'Approved' AND ReviewedAt IS NOT NULL AND ReviewerUserId IS NOT NULL AND NewDueDate IS NOT NULL AND NewDueDate=DATEADD(day,ExtensionDays,OriginalDueDate))
+                OR (Status IN(N'Rejected',N'Cancelled') AND ReviewedAt IS NOT NULL AND ReviewerUserId IS NOT NULL AND NewDueDate IS NULL))
+        );
+        CREATE UNIQUE INDEX UX_LoanRenewals_Pending ON dbo.LoanRenewals(BorrowId) WHERE Status=N'Pending';
+        CREATE INDEX IX_LoanRenewals_Borrow ON dbo.LoanRenewals(BorrowId,Status);
+        CREATE INDEX IX_BookRequests_Fifo ON dbo.BookRequests(BookId,Status,SubmittedAt,RequestId);
+        INSERT dbo.Settings(SettingKey,SettingValue)
+        SELECT v.K,v.V FROM (VALUES(N'MaxRenewals',N'1'),(N'RenewalDays',N'7')) v(K,V)
+        WHERE NOT EXISTS(SELECT 1 FROM dbo.Settings s WHERE s.SettingKey=v.K);
         """
     };
 }
