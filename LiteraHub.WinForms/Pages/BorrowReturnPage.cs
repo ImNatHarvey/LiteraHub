@@ -12,6 +12,9 @@ namespace LiteraHub.WinForms.Pages;
 public sealed class BorrowReturnPage : ThemedUserControl
 {
     private readonly CirculationService _service;
+    private readonly ICirculationRepository _repository;
+    private const int ManageButtonWidth = 216;
+    private readonly CenteredIconButton _manage = new() { Text = "Manage Circulation", TextOnly = false, IconChar = IconChar.BookOpen, IconSize = 16, Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly IPermissionService _permissions;
     private readonly IStudentService _students;
     private readonly IBookService _books;
@@ -35,17 +38,22 @@ public sealed class BorrowReturnPage : ThemedUserControl
     private int _page = 1, _sortIndex, _total;
     private bool _busy, _reloadPending;
     private Control? _details;
-    public bool IsBusy => _busy;
+    public bool IsBusy => _busy || _details is StaffCirculationPage { IsBusy: true };
     private int PageSize => new[] { 10, 25, 50, 100 }[_size.SelectedIndex];
     private LoanStatus? Status => _filter.StatusIndex == 0 ? null : (LoanStatus)(_filter.StatusIndex - 1);
 
     public BorrowReturnPage(ICirculationRepository repository, IPermissionService permissions, IStudentService students, IBookService books)
     {
-        _service = new(repository, permissions); _permissions = permissions; _students = students; _books = books;
+        _repository = repository; _service = new(repository, permissions); _permissions = permissions; _students = students; _books = books;
         _list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         foreach (int h in new[] { 50, ModuleSummaryCardStrip.PreferredRowHeight, 56, 36, 0, 60 })
             _list.RowStyles.Add(h == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, h));
-        _list.Controls.Add(_title, 0, 0); _list.Controls.Add(_summary, 0, 1);
+        var heading = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+        heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, ManageButtonWidth));
+        heading.Controls.Add(_title, 0, 0); heading.Controls.Add(_manage, 1, 0);
+        _manage.Visible = repository is IBookRequestRepository && repository is IRenewalRepository && repository is IFineRepository && permissions.Can(RolePermission.BorrowReturnView);
+        _manage.Click += (_, _) => OpenManagement();
+        _list.Controls.Add(heading, 0, 0); _list.Controls.Add(_summary, 0, 1);
         _summary.Add("Active Loans", IconChar.Book);
         _summary.Add("Due Today", IconChar.Clock, () => SelectStatus(2));
         _summary.Add("Overdue", IconChar.ExclamationCircle, () => SelectStatus(3));
@@ -63,7 +71,7 @@ public sealed class BorrowReturnPage : ThemedUserControl
         foreach (Control control in right.Controls) control.Margin = new Padding(4, 8, 0, 0);
         _count.Margin = Padding.Empty; _count.Padding = Padding.Empty; _count.TextAlign = ContentAlignment.MiddleLeft;
         paging.Controls.Add(_count, 0, 0); paging.Controls.Add(right, 1, 0); _list.Controls.Add(paging, 0, 5); Controls.Add(_list);
-        void InstallToolbar() { bool compact = ClientSize.Width < 590; CatalogToolbarChrome.Install(_list, toolbar, _status, _search, _filter, _issue, _sort, _chips, compact, true); toolbar.ColumnStyles[3].Width = _permissions.Can(RolePermission.BorrowReturnBorrow) ? (compact ? 44 : 160) : 0; _issue.Text = compact ? "" : "Borrow Book"; paging.ColumnStyles[1].Width = compact ? 245 : 300; }
+        void InstallToolbar() { bool compact = ClientSize.Width < 590; CatalogToolbarChrome.Install(_list, toolbar, _status, _search, _filter, _issue, _sort, _chips, compact, true); toolbar.ColumnStyles[3].Width = _permissions.Can(RolePermission.BorrowReturnBorrow) ? (compact ? 44 : 160) : 0; heading.ColumnStyles[1].Width = toolbar.ColumnStyles[2].Width + toolbar.ColumnStyles[3].Width; if (heading.ColumnStyles[1].Width < ManageButtonWidth && !_permissions.Can(RolePermission.BorrowReturnBorrow)) heading.ColumnStyles[1].Width = ManageButtonWidth; _manage.Text = compact && _permissions.Can(RolePermission.BorrowReturnBorrow) ? "" : "Manage Circulation"; _manage.AccessibleName = "Manage Circulation"; _issue.Text = compact ? "" : "Borrow Book"; paging.ColumnStyles[1].Width = compact ? 245 : 300; }
         InstallToolbar(); bool wasCompact = ClientSize.Width < 590;
         Resize += (_, _) => { bool compact = ClientSize.Width < 590; if (compact != wasCompact) { wasCompact = compact; InstallToolbar(); } };
         _sort.Configure(new[] { "Newest First", "Oldest First", "Due Date", "Student Name A–Z", "Book Title A–Z" }, () => _sortIndex, i => { _sortIndex = i; Changed(); });
@@ -160,7 +168,16 @@ public sealed class BorrowReturnPage : ThemedUserControl
     }
     private void UpdateActions()
     {
-        _issue.Visible = _permissions.Can(RolePermission.BorrowReturnBorrow); _issue.Enabled = !_busy; _prev.Enabled = !_busy && _page > 1; _next.Enabled = !_busy && (long)_page * PageSize < _total; _grid.Enabled = !_busy;
+        _issue.Visible = _permissions.Can(RolePermission.BorrowReturnBorrow); _issue.Enabled = !_busy; _manage.Enabled = !_busy; _prev.Enabled = !_busy && _page > 1; _next.Enabled = !_busy && (long)_page * PageSize < _total; _grid.Enabled = !_busy;
+    }
+    private void OpenManagement()
+    {
+        if (_busy || _details is not null || !_permissions.Can(RolePermission.BorrowReturnView) ||
+            _repository is not IBookRequestRepository requests || _repository is not IRenewalRepository renewals || _repository is not IFineRepository fines) return;
+        ClearHover(); _debounce.Stop();
+        var page = new StaffCirculationPage(requests, renewals, fines, _permissions);
+        _details = page; page.Dock = DockStyle.Fill; Controls.Add(page); page.BringToFront(); _list.Visible = false;
+        page.BackRequested += async (_, _) => { if (!page.IsBusy && !IsDisposed) await CloseEditorAsync(); };
     }
     private void OpenRow(int index) { if (!_busy && _details is null && index >= 0 && index < _grid.Rows.Count && _grid.Rows[index].DataBoundItem is LoanRow row) ShowLoan(row); }
     private void ShowLoan(LoanRow row)
@@ -244,6 +261,7 @@ public sealed class BorrowReturnPage : ThemedUserControl
     {
         base.ApplyTheme(); var c = Theme.Colors; _list.BackColor = c.Background; _title.ForeColor = c.Text; _status.ForeColor = _count.ForeColor = c.TextMuted; _pageLabel.ForeColor = c.Text; _title.Font = Theme.Title; _count.AutoEllipsis = true; _status.Font = Theme.Caption; _count.Font = Theme.Body; _pageLabel.Font = Theme.Body;
         foreach (var b in new[] { _issue, _prev, _next }) { b.Font = Theme.BodyStrong; SemanticActionStyle.Apply(b, b == _issue ? SemanticAction.Accent : SemanticAction.Neutral); }
+        _manage.Font = Theme.BodyStrong; SemanticActionStyle.Apply(_manage, SemanticAction.Neutral);
         _grid.ApplyTheme(); _grid.ClearRowSelection(); _filter.ApplyTheme(); _size.ApplyTheme(); _sort.ApplyTheme();
     }
     protected override void Dispose(bool disposing) { if (disposing) { _debounce.Dispose(); _hoverTimer.Dispose(); _tips.Dispose(); } base.Dispose(disposing); }
