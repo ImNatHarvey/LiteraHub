@@ -177,10 +177,10 @@ public sealed class BorrowReturnPage : ThemedUserControl
         if (_busy || _details is not null) return; _busy = true; UpdateActions();
         try
         {
-            var students = await _students.GetAllAsync(); var books = await _books.GetAllAsync(); var statuses = await _books.GetStatusesAsync(); var eligible = statuses.Where(x => x.IsActive && x.IsBorrowable).Select(x => x.Id).ToHashSet(); if (IsDisposed) return;
+            var students = await _students.GetAllAsync(); var books = await _books.GetAllAsync(); if (IsDisposed) return;
             var editor = new LoanEditorPage("Borrow Book", "Choose an active student and an available book.");
-            var student = editor.AddPicker("Student", IconChar.UserGraduate, students.Where(x => x.IsActive).Select(x => (x.StudentId, $"{x.StudentNo} · {x.FirstName} {x.LastName}")));
-            var book = editor.AddPicker("Book", IconChar.Book, books.Where(x => x.IsActive && x.AvailableCopies > 0 && eligible.Contains(x.StatusId)).Select(x => (x.BookId, $"{x.Title} · {x.Isbn} · {x.AvailableCopies} available")));
+            var student = editor.AddPicker("Student", IconChar.UserGraduate, students.Where(x => x.IsActive).Select(x => (x.StudentId, $"{x.FirstName} {x.MiddleName} {x.LastName}".Replace("  ", " ").Trim(), x.StudentNo, (int?)null)));
+            var book = editor.AddPicker("Book", IconChar.Book, books.Where(x => x.LendableCopies > 0).Select(x => (x.BookId, x.Title, x.Isbn, (int?)x.LendableCopies)));
             var remarks = editor.AddLoanSummary(student, book);
             editor.SetAction("Borrow Book", async () => { if (student.SelectedId is not int sid || book.SelectedId is not int bid) throw new InvalidOperationException("Select a student and book from the lists."); await _service.IssueAsync(new(sid, bid, remarks.Text)); await CloseEditorAsync(); LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Circulation", "Book borrowed successfully.", false); });
             editor.RequireSelection(() => student.SelectedId.HasValue && book.SelectedId.HasValue, student, book);

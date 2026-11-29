@@ -89,6 +89,11 @@ internal sealed class LoanEditorPage : ThemedUserControl
     {
         var picker = new LoanPicker(options); AddSection(heading, icon, picker, 175); return picker;
     }
+    public LoanPicker AddPicker(string heading, IconChar icon,
+        IEnumerable<(int Id, string Title, string Subtitle, int? Available)> options)
+    {
+        var picker = new LoanPicker(options); AddSection(heading, icon, picker, 175); return picker;
+    }
     public ThemedTextField AddRemarks()
     {
         var input = new ThemedTextField { Multiline = true, MaxLength = 500 };
@@ -152,7 +157,13 @@ internal sealed class LoanEditorPage : ThemedUserControl
 
 internal sealed class LoanPicker : ThemedUserControl
 {
-    private sealed record Choice(int Id, string Text) { public override string ToString() => Text; }
+    private sealed record Choice(int Id, string Title, string Subtitle, int? Available)
+    {
+        public string Text => Title + (string.IsNullOrEmpty(Subtitle) ? "" : " · " + Subtitle)
+            + (Available is int count ? $" · {count} available" : "");
+        public override string ToString() => Text;
+    }
+    private readonly bool _twoLines;
     private readonly Choice[] _all;
     private readonly ThemedSearchBox _search = new() { Dock = DockStyle.Top, Height = 40, Placeholder = "Search and select..." };
     private readonly ThemedDataGridView _options = new() { Dock = DockStyle.Fill, ColumnHeadersVisible = false, Margin = Padding.Empty };
@@ -161,8 +172,14 @@ internal sealed class LoanPicker : ThemedUserControl
     public string? SelectedText => _selected?.Text;
     public event EventHandler? ChoiceChanged;
     public LoanPicker(IEnumerable<(int Id, string Text)> options)
+        : this(options.Select(x => (x.Id, x.Text, string.Empty, (int?)null)), false) { }
+    public LoanPicker(IEnumerable<(int Id, string Title, string Subtitle, int? Available)> options)
+        : this(options, true) { }
+    private LoanPicker(IEnumerable<(int Id, string Title, string Subtitle, int? Available)> options, bool twoLines)
     {
-        _all = options.Select(x => new Choice(x.Id, x.Text)).OrderBy(x => x.Text).ToArray(); _options.Columns.Add(new DataGridViewTextBoxColumn { Name = "Choice", DataPropertyName = "Text", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill }); Controls.Add(_options); Controls.Add(_search); _search.TextChanged += (_, _) => RefreshOptions();
+        _twoLines = twoLines;
+        _options.RowTemplate.Height = twoLines ? 62 : 42;
+        _all = options.Select(x => new Choice(x.Id, x.Title, x.Subtitle, x.Available)).OrderBy(x => x.Title).ToArray(); _options.Columns.Add(new DataGridViewTextBoxColumn { Name = "Choice", DataPropertyName = "Text", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill }); Controls.Add(_options); Controls.Add(_search); _search.TextChanged += (_, _) => RefreshOptions();
         _options.ReadOnlyDisplayMode = false;
         _options.DataBindingComplete += (_, _) => { _options.ClearRowSelection(); _options.Invalidate(); };
         // Use the actual pointer row, including the first row, not CurrentRow or
@@ -196,14 +213,38 @@ internal sealed class LoanPicker : ThemedUserControl
         using var background = new SolidBrush(chosen ? c.AccentSoft : rowColor);
         g.FillRectangle(background, bounds);
         e.Paint(bounds, DataGridViewPaintParts.Border);
-        var textBounds = new Rectangle(bounds.Left + 12, bounds.Top,
-            Math.Max(1, bounds.Width - 44), bounds.Height);
-        TextRenderer.DrawText(g, choice.Text, chosen ? Theme.BodyStrong : Theme.Body,
-            textBounds, c.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        const TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+        if (_twoLines)
+        {
+            var titleBounds = new Rectangle(bounds.Left + 12, bounds.Top + 5,
+                Math.Max(1, bounds.Width - 44), 26);
+            TextRenderer.DrawText(g, choice.Title, Theme.BodyStrong, titleBounds, c.Text, flags);
+            int left = bounds.Left + 12, right = bounds.Right - 12;
+            if (choice.Available is int count)
+            {
+                string quantity = $"{count} available";
+                int quantityWidth = TextRenderer.MeasureText(g, quantity, Theme.Caption).Width + 4;
+                var quantityBounds = new Rectangle(Math.Max(left, right - quantityWidth), bounds.Top + 32,
+                    Math.Min(quantityWidth, Math.Max(1, right - left)), 23);
+                TextRenderer.DrawText(g, quantity, Theme.Caption, quantityBounds, c.PillGoodText,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                right = quantityBounds.Left - 6;
+            }
+            if (right > left)
+                TextRenderer.DrawText(g, choice.Subtitle, Theme.Caption,
+                    new Rectangle(left, bounds.Top + 32, right - left, 23), c.TextMuted, flags);
+        }
+        else
+        {
+            var textBounds = new Rectangle(bounds.Left + 12, bounds.Top,
+                Math.Max(1, bounds.Width - 44), bounds.Height);
+            TextRenderer.DrawText(g, choice.Title, chosen ? Theme.BodyStrong : Theme.Body,
+                textBounds, c.Text, flags);
+        }
         if (chosen)
         {
-            int x = bounds.Right - 17, y = bounds.Top + bounds.Height / 2;
+            int x = bounds.Right - 17, y = bounds.Top + (_twoLines ? 18 : bounds.Height / 2);
             using var pen = new Pen(c.Accent, 2f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round, LineJoin = System.Drawing.Drawing2D.LineJoin.Round };
             g.DrawLines(pen, new[] { new Point(x - 6, y), new Point(x - 2, y + 4), new Point(x + 6, y - 5) });
         }

@@ -10,6 +10,9 @@
     <File Path="docs/SESSION_HANDOFF.md" />
   </Folder>
   <Folder Name="/tools/" />
+  <Folder Name="/tools/Database/">
+    <File Path="InventoryPreflight.sql" />
+  </Folder>
   <Folder Name="/tools/psgc/">
     <File Path="tools/psgc/convert_psgc.py" />
   </Folder>
