@@ -50,6 +50,7 @@ public sealed class ShellForm : Form
             RolePermission.ReportsView,
             "The four summary lists. Step 7."),
 
+        new("activity", "Activity Log", IconChar.List, RolePermission.ActivityLogView, "Read-only activity history."),
         new("users", "Users", AppIcons.Users,
             RolePermission.UsersView,
             "Staff accounts.") ,
@@ -59,6 +60,7 @@ public sealed class ShellForm : Form
 
     private readonly LibraryConfigurationRepository? _configuration;
     private readonly ReportRepository? _reports;
+    private readonly ActivityLogRepository? _activity;
     private readonly ISessionContext _session;
     private readonly IPermissionService _permissions;
     private readonly IAuthService _auth;
@@ -150,12 +152,13 @@ public sealed class ShellForm : Form
         IAuthorCreationService authors,
         IBookMetadataService metadata,
         IStudentService students,
-        IStaffUserService staffUsers, IRoleService roles, IProfileService profile, StudentAccountRepository? studentAccounts = null, ICirculationRepository? circulation = null, CopyInventoryRepository? copyInventory = null, LibraryConfigurationRepository? configuration = null, ReportRepository? reports = null)
+        IStaffUserService staffUsers, IRoleService roles, IProfileService profile, StudentAccountRepository? studentAccounts = null, ICirculationRepository? circulation = null, CopyInventoryRepository? copyInventory = null, LibraryConfigurationRepository? configuration = null, ReportRepository? reports = null, ActivityLogRepository? activity = null)
     {
         if (session.Current is not { } actor || actor.StudentId.HasValue || !StudentAccountPolicy.IsValidIdentity(actor.RoleName, actor.StudentId) || StudentAccountPolicy.IsStudentRole(actor.RoleName))
             throw new UnauthorizedAccessException("Staff session required.");
         _configuration = configuration;
         _reports = reports;
+        _activity = activity;
         _studentAccounts = studentAccounts;
         _circulation = circulation;
         _copyInventory = copyInventory;
@@ -394,6 +397,10 @@ public sealed class ShellForm : Form
         else if (key == "home")
         {
             next = new DashboardPage(_books, _students, _circulation, _permissions, ShowPage);
+        }
+        else if (key == "activity" && _activity is not null)
+        {
+            next = new ActivityLogPage(_activity, _permissions);
         }
         else if (key == "reports" && _reports is not null)
         {

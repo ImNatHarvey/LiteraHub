@@ -103,7 +103,8 @@ internal sealed class DashboardPage : ThemedUserControl
         if (loans) actions.Add(("Manage Circulation", () => navigate("borrow")));
         if (permissions.Can(RolePermission.StudentsView)) actions.Add(("Manage Students", () => navigate("students")));
         if (permissions.Can(RolePermission.AuthorsView)) actions.Add(("Manage Authors", () => navigate("authors")));
-        if (permissions.Can(RolePermission.CategoriesView)) actions.Add(("Manage Categories", () => navigate("categories")));
+        if (permissions.Can(RolePermission.ActivityLogView)) actions.Add(("View Activity Log", () => navigate("activity")));
+        else if (permissions.Can(RolePermission.CategoriesView)) actions.Add(("Manage Categories", () => navigate("categories")));
         if (permissions.Can(RolePermission.UsersView)) actions.Add(("Manage Staff Accounts", () => navigate("users")));
         if (actions.Count > 0) QuickActions(actions);
         if (catalog)
@@ -198,6 +199,7 @@ internal sealed class DashboardPage : ThemedUserControl
                 "Manage Students" or "Manage Staff Accounts" => IconChar.UserAlt,
                 "Manage Authors" => IconChar.Book,
                 "Manage Categories" => IconChar.Tags,
+                "View Activity Log" => IconChar.List,
                 "Library Configuration" => IconChar.Cog,
                 "My Borrowings" => IconChar.BookOpen,
                 "My Requests & Pickups" => IconChar.Book,
