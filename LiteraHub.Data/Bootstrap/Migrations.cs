@@ -29,6 +29,18 @@ internal static class Migrations
         new Migration(21, "Add deadline-specific circulation reminders", V21()),
         new Migration(22, "Add conservative physical condition classifications", V22()),
         new Migration(23, "Integrate physical copy inventory and condition history", V23()),
+        new Migration(24, "Grant library configuration permissions", V24()),
+    };
+
+    private static string[] V24() => new[]
+    {
+        """
+        INSERT dbo.RolePermissions(RoleId, PermissionKey)
+        SELECT r.RoleId, p.PermissionKey FROM dbo.Roles r
+        CROSS JOIN (VALUES(N'LibraryConfigurationView'),(N'LibraryConfigurationEdit')) p(PermissionKey)
+        WHERE r.IsSystem=1 AND r.Name=N'Admin'
+          AND NOT EXISTS(SELECT 1 FROM dbo.RolePermissions x WHERE x.RoleId=r.RoleId AND x.PermissionKey=p.PermissionKey);
+        """
     };
 
     private static string Index(string name, string table, string columns) =>

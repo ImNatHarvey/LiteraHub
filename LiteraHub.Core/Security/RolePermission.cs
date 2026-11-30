@@ -42,6 +42,8 @@ public enum RolePermission
     StudentsManageAccounts,
     BorrowReturnRecordPayment,
     BorrowReturnWaiveFine,
+    LibraryConfigurationView,
+    LibraryConfigurationEdit,
 }
 
 

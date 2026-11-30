@@ -99,7 +99,7 @@ public sealed class RoleService : IRoleService
         if (input.Description?.Trim().Length > 500) return "Description cannot exceed 500 characters.";
         if (input.Permissions is null || input.Permissions.Any(p => !Enum.IsDefined(p))) return "Invalid permission selection.";
         var keys = input.Permissions.Select(p => p.ToString()).ToHashSet(StringComparer.Ordinal);
-        foreach (var module in new[] { "Books", "Authors", "Categories", "Students", "Users", "Roles", "BorrowReturn", "Reports" })
+        foreach (var module in new[] { "Books", "Authors", "Categories", "Students", "Users", "Roles", "BorrowReturn", "Reports", "LibraryConfiguration" })
             if (keys.Any(k => k.StartsWith(module, StringComparison.Ordinal)) && !keys.Contains(module + "View"))
                 return $"{module} View permission is required for its other actions.";
         return null;

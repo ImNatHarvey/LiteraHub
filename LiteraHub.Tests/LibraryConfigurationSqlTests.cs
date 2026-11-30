@@ -1,0 +1,80 @@
+using System.Data.Common;
+using Dapper;
+using LiteraHub.Core.Interfaces;
+using LiteraHub.Core.Models;
+using LiteraHub.Core.Security;
+using LiteraHub.Core.Settings;
+using LiteraHub.Data.Bootstrap;
+using LiteraHub.Data.Repositories;
+using LiteraHub.Services.Security;
+using Microsoft.Data.SqlClient;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace LiteraHub.Tests;
+
+public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
+{
+    private sealed class Factory(string connectionString) : IDbConnectionFactory
+    {
+        public DbConnection CreateConnection() => new SqlConnection(connectionString);
+    }
+    [StudentLifecycleSqlFact]
+    public async Task PolicySaveIsAuthorizedAuditedAndRejectsStaleChanges()
+    {
+        string database = "LiteraHub_F75_Policy_" + Guid.NewGuid().ToString("N");
+        output.WriteLine(database);
+        var hasher = new BcryptPasswordHasher();
+        var boot = await DatabaseBootstrapper.RunAsync(new DatabaseOptions { Server = Environment.GetEnvironmentVariable("LITERAHUB_TEST_SQL_SERVER")!, Name = database }, hasher, (_, _) => true);
+        bool passed = false;
+        try
+        {
+            Assert.Contains(24, boot.AppliedVersions);
+            var factory = new Factory(boot.ConnectionString);
+            await using var db = factory.CreateConnection(); await db.OpenAsync();
+            int owner = await db.QuerySingleAsync<int>("UPDATE dbo.Users SET MustChangePassword=0 OUTPUT INSERTED.UserId WHERE IsSystemOwner=1;");
+            long version = await db.QuerySingleAsync<long>("SELECT SessionVersion FROM dbo.Users WHERE UserId=@owner", new { owner });
+            var session = new SessionContext(); var actor = new UserSession(owner, "admin", "Admin", null) { SessionVersion = version }; session.SignIn(actor);
+            var repo = new LibraryConfigurationRepository(factory, session);
+            var initial = await repo.GetAsync(); Assert.Equal(12, initial.Count);
+            var next = LibraryPolicyTests.Valid(); next["LoanDays"] = "14";
+            Assert.True(await repo.SaveAsync(initial, next));
+            var saved = await repo.GetAsync(); Assert.Equal("14", saved["LoanDays"]);
+            Assert.Equal("2.50", saved["FineDailyRate"]);
+            Assert.False(await repo.SaveAsync(saved, saved));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => repo.SaveAsync(initial, next));
+            var invalid = new Dictionary<string, string>(saved); invalid["LoanDays"] = "0";
+            await Assert.ThrowsAsync<InvalidOperationException>(() => repo.SaveAsync(saved, invalid));
+            Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.ActivityAudit WHERE Module=N'LibraryConfiguration' AND Action=N'Updated' AND ActorUserId=@owner", new { owner }));
+            int librarian = await db.QuerySingleAsync<int>("""
+                INSERT dbo.Users(Username,PasswordHash,RoleId,MustChangePassword)
+                OUTPUT INSERTED.UserId SELECT N'policy.fixture',@hash,RoleId,0 FROM dbo.Roles WHERE Name=N'Librarian';
+                """, new { hash = hasher.Hash("TestPassword123") });
+            long librarianVersion = await db.QuerySingleAsync<long>("SELECT SessionVersion FROM dbo.Users WHERE UserId=@librarian", new { librarian });
+            session.SignIn(new UserSession(librarian, "policy.fixture", "Librarian", null) { SessionVersion = librarianVersion });
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetAsync());
+            await db.ExecuteAsync("INSERT dbo.RolePermissions(RoleId,PermissionKey) SELECT RoleId,N'LibraryConfigurationView' FROM dbo.Roles WHERE Name=N'Librarian';");
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetAsync());
+            await db.ExecuteAsync("INSERT dbo.RolePermissions(RoleId,PermissionKey) SELECT RoleId,N'LibraryConfigurationEdit' FROM dbo.Roles WHERE Name=N'Librarian';");
+            var permissions = new PermissionService(session, new RoleRepository(factory));
+            Assert.False(permissions.Can(RolePermission.LibraryConfigurationView));
+            Assert.False(permissions.Can(RolePermission.LibraryConfigurationEdit));
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.SaveAsync(saved, next));
+            session.SignIn(actor with { SessionVersion = version + 1 });
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetAsync());
+            session.SignIn(new UserSession(owner, "admin", "Borrower", 1) { SessionVersion = version });
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetAsync());
+            passed = true;
+        }
+        finally
+        {
+            if (passed)
+            {
+                using var pooled = new SqlConnection(boot.ConnectionString); SqlConnection.ClearPool(pooled);
+                await using var master = new SqlConnection(new SqlConnectionStringBuilder(boot.ConnectionString) { InitialCatalog = "master" }.ConnectionString);
+                await master.OpenAsync();
+                await master.ExecuteAsync($"ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{database}];");
+            }
+        }
+    }
+}

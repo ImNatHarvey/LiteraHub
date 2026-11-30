@@ -81,7 +81,7 @@ public sealed class RoleDetailsPage : ThemedUserControl
         _primary.Paint += (_, e) => PaintActionIcon(e, _primary, 0);
         _archive.Paint += (_, e) => PaintActionIcon(e, _archive, 1);
         _delete.Paint += (_, e) => PaintActionIcon(e, _delete, 2);
-        foreach (var group in new[] { ("Books", "Books"), ("Authors", "Authors"), ("Categories", "Categories"), ("Students", "Students"), ("Users", "Users"), ("Roles", "Roles & Permissions"), ("BorrowReturn", "Borrow & Return"), ("Reports", "Reports"), ("ActivityLog", "Activity Log") })
+        foreach (var group in new[] { ("Books", "Books"), ("Authors", "Authors"), ("Categories", "Categories"), ("Students", "Students"), ("Users", "Users"), ("Roles", "Roles & Permissions"), ("BorrowReturn", "Borrow & Return"), ("Reports", "Reports"), ("ActivityLog", "Activity Log"), ("LibraryConfiguration", "Configuration (Owner only)") })
         {
             var heading = new Label { Text = group.Item2, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft };
             var panel = new ThemedSectionCard(heading, IconChar.Lock); var boxes = new List<CheckBox>();

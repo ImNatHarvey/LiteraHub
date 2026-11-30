@@ -108,6 +108,7 @@ internal static class Program
         var circulationMaintenance = new CirculationRepository(connectionFactory, session);
 
         var copyInventory = new CopyInventoryRepository(connectionFactory, session);
+        var configuration = new LibraryConfigurationRepository(connectionFactory, session);
 
         RunSessions(
             new RecoveryService(new RecoveryRepository(connectionFactory), hasher),
@@ -119,7 +120,7 @@ internal static class Program
             authors,
             metadata,
             students,
-            staffUsers, roles, profile, studentAccounts, studentPortal, circulationMaintenance, copyInventory);
+            staffUsers, roles, profile, studentAccounts, studentPortal, circulationMaintenance, copyInventory, configuration);
     }
 
     // Bootstrap runs on a worker. The credential dialog requires an STA thread for Clipboard.
@@ -151,7 +152,7 @@ internal static class Program
         IBookMetadataService metadata,
         IStudentService students,
         IStaffUserService staffUsers, IRoleService roles, IProfileService profile, StudentAccountRepository studentAccounts, StudentPortalRepository studentPortal,
-        CirculationRepository circulationMaintenance, CopyInventoryRepository copyInventory)
+        CirculationRepository circulationMaintenance, CopyInventoryRepository copyInventory, LibraryConfigurationRepository configuration)
     {
         while (true)
         {
@@ -192,7 +193,7 @@ internal static class Program
                 authors,
                 metadata,
                 students,
-                staffUsers, roles, profile, studentAccounts, circulationMaintenance, copyInventory);
+                staffUsers, roles, profile, studentAccounts, circulationMaintenance, copyInventory, configuration);
 
             using (var maintenance = permissions.Can(RolePermission.BorrowReturnBorrow)
                 ? new CirculationMaintenanceHost(shell, circulationMaintenance) : null)
