@@ -99,6 +99,27 @@ public sealed class CirculationSqlTests(ITestOutputHelper output)
             Assert.Equal(1, await db.QuerySingleAsync<int>("SELECT AvailableCopies FROM dbo.Books WHERE BookId=@withheld", new { withheld }));
         }
         Assert.Equal(8, await db.QuerySingleAsync<int>("SELECT COUNT(*) FROM dbo.ActivityAudit WHERE Module=N'Circulation'"));
+        // Isolated fixture only: simulate a past loan date and overdue deadline.
+        int overdueBook = await MakeBook("9780000000014", 1);
+        int otherBook = await MakeBook("9780000000015", 1);
+        int overdueLoan = await repo.IssueAsync(new(b, overdueBook));
+        await db.ExecuteAsync("""
+            UPDATE dbo.BorrowReturns SET BorrowDate=DATEADD(day,-10,CONVERT(date,SYSUTCDATETIME())),
+                DueDate=DATEADD(day,-3,CONVERT(date,SYSUTCDATETIME())) WHERE BorrowId=@overdueLoan;
+            """, new { overdueLoan });
+        Assert.Equal("1", await db.QuerySingleAsync<string>("SELECT SettingValue FROM dbo.Settings WHERE SettingKey=N'BlockOverdueBorrowing'"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => repo.IssueAsync(new(b, otherBook)));
+        // Change policy through the owner-only repository, not directly through SQL.
+        var config = new LibraryConfigurationRepository(factory, session);
+        var current = await config.GetAsync();
+        var relaxed = new Dictionary<string, string>(current) { ["BlockOverdueBorrowing"] = "0" };
+        Assert.True(await config.SaveAsync(current, relaxed));
+        int anotherLoan = await repo.IssueAsync(new(b, otherBook));
+        await repo.ReturnAsync(new(anotherLoan, good));
+        var saved = await config.GetAsync();
+        Assert.True(await config.SaveAsync(saved, new Dictionary<string, string>(saved) { ["BlockOverdueBorrowing"] = "1" }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => repo.IssueAsync(new(b, otherBook)));
+        await repo.ReturnAsync(new(overdueLoan, good));
         session.SignIn(new UserSession(owner, "admin", "Borrower", a));
         await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.SearchAsync(new()));
         await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.IssueAsync(new(b, multiple)));

@@ -30,17 +30,19 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
         try
         {
             Assert.Contains(24, boot.AppliedVersions);
+            Assert.Contains(25, boot.AppliedVersions);
             var factory = new Factory(boot.ConnectionString);
             await using var db = factory.CreateConnection(); await db.OpenAsync();
             int owner = await db.QuerySingleAsync<int>("UPDATE dbo.Users SET MustChangePassword=0 OUTPUT INSERTED.UserId WHERE IsSystemOwner=1;");
             long version = await db.QuerySingleAsync<long>("SELECT SessionVersion FROM dbo.Users WHERE UserId=@owner", new { owner });
             var session = new SessionContext(); var actor = new UserSession(owner, "admin", "Admin", null) { SessionVersion = version }; session.SignIn(actor);
             var repo = new LibraryConfigurationRepository(factory, session);
-            var initial = await repo.GetAsync(); Assert.Equal(12, initial.Count);
-            var next = LibraryPolicyTests.Valid(); next["LoanDays"] = "14";
+            var initial = await repo.GetAsync(); Assert.Equal(13, initial.Count); Assert.Equal("1", initial["BlockOverdueBorrowing"]);
+            var next = LibraryPolicyTests.Valid(); next["LoanDays"] = "14"; next["BlockOverdueBorrowing"] = "0";
             Assert.True(await repo.SaveAsync(initial, next));
             var saved = await repo.GetAsync(); Assert.Equal("14", saved["LoanDays"]);
             Assert.Equal("2.50", saved["FineDailyRate"]);
+            Assert.Equal("0", saved["BlockOverdueBorrowing"]);
             Assert.False(await repo.SaveAsync(saved, saved));
             await Assert.ThrowsAsync<InvalidOperationException>(() => repo.SaveAsync(initial, next));
             var invalid = new Dictionary<string, string>(saved); invalid["LoanDays"] = "0";

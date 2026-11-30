@@ -249,12 +249,16 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         await DemandNoOutstandingFineAsync(db, tx, input.StudentId);
         int count = await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND Status=N'Borrowed'", new { input.StudentId }, tx);
         if (count >= maxLoans) throw new InvalidOperationException("Active loan limit reached.");
-        if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND Status=N'Borrowed' AND DueDate<@today", new { input.StudentId, today }, tx) > 0)
+        if (await ReadOverdueBlockAsync(db, tx) && await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND Status=N'Borrowed' AND DueDate<@today", new { input.StudentId, today }, tx) > 0)
             throw new InvalidOperationException("Resolve overdue loans before borrowing again.");
         if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BorrowReturns WHERE StudentId=@StudentId AND BookId=@BookId AND Status=N'Borrowed'", input, tx) > 0)
             throw new InvalidOperationException("Student already has this title on loan.");
         return (today, loanDays);
     }
+    private static async Task<bool> ReadOverdueBlockAsync(DbConnection db, DbTransaction tx) =>
+        LibraryPolicy.ParseOverdueBlock(await db.QuerySingleOrDefaultAsync<string>(
+            "SELECT SettingValue FROM dbo.Settings WHERE SettingKey=N'BlockOverdueBorrowing'", transaction: tx));
+
     private static Task<int> ReservedCountAsync(DbConnection db, DbTransaction tx, int bookId) =>
         db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.BookRequests WHERE BookId=@bookId AND Status=N'Ready'", new { bookId }, tx);
 
@@ -450,7 +454,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
               WHERE u.StudentId=s.StudentId AND u.IsActive=1 AND u.MustChangePassword=0
                 AND role.Name=N'Borrower' AND role.IsSystem=1 AND role.IsActive=1 AND u.IsSystemOwner=0)
           AND NOT EXISTS(SELECT 1 FROM dbo.BorrowReturns l WHERE l.StudentId=s.StudentId AND l.Status=N'Borrowed'
-              AND (l.BookId=@bookId OR l.DueDate<@today))
+              AND (l.BookId=@bookId OR (@blockOverdue=1 AND l.DueDate<@today)))
           AND (SELECT COUNT(*) FROM dbo.BorrowReturns l WHERE l.StudentId=s.StudentId AND l.Status=N'Borrowed')<@maxLoans
           AND (@blockFines=0 OR NOT EXISTS(SELECT 1 FROM dbo.FineAssessments f
               JOIN dbo.BorrowReturns fl ON fl.BorrowId=f.BorrowId WHERE fl.StudentId=s.StudentId
@@ -462,7 +466,8 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         int maxLoans = await RequestSettingAsync(db, tx, "MaxActiveLoans", 1000);
         var today = await TodayAsync(db, tx);
         bool blockFines = await ReadFineBlockAsync(db, tx);
-        return (await db.QueryAsync<int>(EligibleQueueSql, new { bookId, maxLoans, today, blockFines }, tx)).ToArray();
+        bool blockOverdue = await ReadOverdueBlockAsync(db, tx);
+        return (await db.QueryAsync<int>(EligibleQueueSql, new { bookId, maxLoans, today, blockFines, blockOverdue }, tx)).ToArray();
     }
     private static async Task<int?> QueueHeadAsync(DbConnection db, DbTransaction tx, int bookId) =>
         (await QueueAsync(db, tx, bookId)).Select(x => (int?)x).FirstOrDefault();
@@ -820,6 +825,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
                 int maxLoans = await RequestSettingAsync(db, tx, "MaxActiveLoans", 1000);
                 DateTime today = await TodayAsync(db, tx);
                 bool blockFines = await ReadFineBlockAsync(db, tx);
+                bool blockOverdue = await ReadOverdueBlockAsync(db, tx);
                 // One head per book per pass. Subsequent passes can allocate additional copies.
                 heads = (await db.QueryAsync<int>("""
                     WITH Eligible AS (
@@ -836,14 +842,14 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
                               WHERE u.StudentId=s.StudentId AND u.IsActive=1 AND u.MustChangePassword=0
                                 AND role.Name=N'Borrower' AND role.IsSystem=1 AND role.IsActive=1 AND u.IsSystemOwner=0)
                           AND NOT EXISTS(SELECT 1 FROM dbo.BorrowReturns l WHERE l.StudentId=s.StudentId AND l.Status=N'Borrowed'
-                              AND (l.BookId=r.BookId OR l.DueDate<@today))
+                              AND (l.BookId=r.BookId OR (@blockOverdue=1 AND l.DueDate<@today)))
                           AND (SELECT COUNT(*) FROM dbo.BorrowReturns l WHERE l.StudentId=s.StudentId AND l.Status=N'Borrowed')<@maxLoans
                           AND (@blockFines=0 OR NOT EXISTS(SELECT 1 FROM dbo.FineAssessments f
                               JOIN dbo.BorrowReturns fl ON fl.BorrowId=f.BorrowId WHERE fl.StudentId=s.StudentId
                               AND f.Amount>COALESCE((SELECT SUM(e.Amount) FROM dbo.FineLedgerEntries e WHERE e.FineId=f.FineId),0)))
                     )
                     SELECT TOP (@batchSize) RequestId FROM Eligible WHERE QueueRank=1 ORDER BY SubmittedAt,RequestId;
-                    """, new { batchSize, maxLoans, today, blockFines }, tx)).ToArray();
+                    """, new { batchSize, maxLoans, today, blockFines, blockOverdue }, tx)).ToArray();
                 await tx.CommitAsync(cancellationToken);
             }
             foreach (int id in heads)

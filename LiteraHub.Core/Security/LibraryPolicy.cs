@@ -10,6 +10,7 @@ public static class LibraryPolicy
     {
         new("LoanDays", "Loan duration (days)", "Borrowing & Inventory", 3650),
         new("MaxActiveLoans", "Maximum active loans", "Borrowing & Inventory", 1000),
+        new("BlockOverdueBorrowing", "Block borrowing with overdue loans", "Borrowing & Inventory", Toggle: true),
         new("ConditionalLendingEnabled", "Conditional lending", "Borrowing & Inventory", Toggle: true),
         new("RequestPendingDays", "Request expiry (days)", "Requests & Renewals", 365),
         new("ReservationPickupHours", "Pickup deadline (hours)", "Requests & Renewals", 720),
@@ -22,12 +23,19 @@ public static class LibraryPolicy
         new("FineBlockOutstanding", "Block borrowing with fines", "Fines & Restrictions", Toggle: true)
     });
 
-    public static Dictionary<string,string> Validate(IReadOnlyDictionary<string,string> values)
+    public static bool ParseOverdueBlock(string? value) => value switch
+    {
+        "0" => false,
+        "1" => true,
+        _ => throw new InvalidOperationException("Invalid overdue borrowing restriction setting.")
+    };
+
+    public static Dictionary<string, string> Validate(IReadOnlyDictionary<string, string> values)
     {
         ArgumentNullException.ThrowIfNull(values);
         if (values.Count != Fields.Count || Fields.Any(f => !values.ContainsKey(f.Key)))
-            throw new ArgumentException("All twelve recognized library policy fields are required.");
-        var result = new Dictionary<string,string>(StringComparer.Ordinal);
+            throw new ArgumentException("All recognized library policy fields are required.");
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var field in Fields)
         {
             var value = values[field.Key]?.Trim() ?? "";

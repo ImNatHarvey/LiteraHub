@@ -11,7 +11,7 @@ namespace LiteraHub.WinForms.Pages;
 
 internal sealed class LibraryConfigurationPage : ThemedUserControl
 {
-    private sealed record Field(LibraryPolicyField Policy, Label Caption, Control Input, Label View, ThemedSlider? Slider);
+    private sealed record Field(LibraryPolicyField Policy, Label Caption, Control Input, Label View, ThemedSlider? Slider, Label? Help);
     private readonly LibraryConfigurationRepository _repository;
     private readonly IPermissionService _permissions;
     private readonly DetailsPageHeader _header = new() { AlignBackToRightEdge = true };
@@ -50,9 +50,9 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
             var fields = new List<Field>();
             foreach (var policy in group)
             {
-                var caption = new Label { Text = policy.Label, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
-                Control input = policy.Toggle ? new ThemedFilterDropdown(new[] { "Disabled", "Enabled" }) : new ThemedTextField { MaxLength = 20 };
-                input.AccessibleName = policy.Label;
+                var caption = new Label { Text = FriendlyLabel(policy), TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
+                Control input = policy.Toggle ? new ThemedFilterDropdown(new[] { "No", "Yes" }) : new ThemedTextField { MaxLength = 20 };
+                input.AccessibleName = FriendlyLabel(policy);
                 var view = new Label { AutoEllipsis = true, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(12, 0, 8, 0), TabStop = false };
                 view.Paint += (_, e) => { using var pen = new Pen(Theme.Colors.Border); e.Graphics.DrawRectangle(pen, 0, 0, Math.Max(0, view.Width - 1), Math.Max(0, view.Height - 1)); };
                 ThemedSlider? slider = null;
@@ -64,7 +64,8 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
                     int maximum = policy.Key switch { "LoanDays" => 30, "MaxActiveLoans" => 10, "RequestPendingDays" => 30, "ReservationPickupHours" => 168, "MaxRenewals" => 5, "RenewalDays" => 30, _ => 30 };
                     slider = new ThemedSlider { Minimum = minimum, Maximum = maximum, SmallChange = 1, LargeChange = 1, AccessibleName = policy.Label + " slider" };
                 }
-                var field = new Field(policy, caption, input, view, slider);
+                var help = policy.Toggle ? new Label { Text = PolicyHelp(policy.Key), UseMnemonic = false, TextAlign = ContentAlignment.TopLeft } : null;
+                var field = new Field(policy, caption, input, view, slider, help);
                 if (slider != null && input is ThemedTextField text)
                 {
                     slider.ValueChanged += (_, _) => { if (!_sync && _editing) { _sync = true; try { text.Text = slider.Value.ToString(CultureInfo.InvariantCulture); } finally { _sync = false; } } };
@@ -72,12 +73,13 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
                 }
                 fields.Add(field); _fields.Add(policy.Key, field); card.AddFields(caption, input, view);
                 if (slider != null) card.AddFields(slider);
+                if (help != null) card.AddFields(help);
             }
             string noteText = group.Key switch
             {
-                "Borrowing & Inventory" => "Existing due dates stay unchanged. Conditional lending requires staff assessment and acknowledgment.",
-                "Requests & Renewals" => "Existing deadlines stay unchanged. Automatic FIFO runs during authorized staff sessions.",
-                _ => "Fine rates are captured at issue. Zero rate or cap disables charges. Existing assessments stay unchanged."
+                "Borrowing & Inventory" => "Existing loan deadlines stay unchanged.",
+                "Requests & Renewals" => "Existing request and pickup deadlines stay unchanged.",
+                _ => "Fine rates apply to new loans. A zero rate or cap disables fines."
             };
             var note = new Label { Text = noteText, UseMnemonic = false, TextAlign = ContentAlignment.TopLeft };
             card.AddFields(note); _cards.Add((card, fields, note)); _body.Controls.Add(card);
@@ -85,6 +87,22 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
         _body.Resize += (_, _) => Arrange(); _scroll.Resize += (_, _) => Arrange();
         UpdateState(); ApplyTheme(); Arrange();
     }
+    private static string FriendlyLabel(LibraryPolicyField field) => field.Key switch
+    {
+        "BlockOverdueBorrowing" => "Block borrowing if books are overdue?",
+        "ConditionalLendingEnabled" => "Allow borrowing of worn books?",
+        "AutoAllocateReservations" => "Auto-reserve books in queue order?",
+        "FineBlockOutstanding" => "Block borrowing if fines are unpaid?",
+        _ => field.Label
+    };
+    private static string PolicyHelp(string key) => key switch
+    {
+        "BlockOverdueBorrowing" => "Yes: return overdue books before new loans or reservations.",
+        "ConditionalLendingEnabled" => "Yes: only assessed, safe copies with student consent.",
+        "AutoAllocateReservations" => "Yes: reserve for eligible students in order while staff maintenance runs.",
+        "FineBlockOutstanding" => "Yes: settle outstanding fines before borrowing.",
+        _ => string.Empty
+    };
     private static bool IsMoney(string key) => key is "FineDailyRate" or "FineCap";
     private void SyncSlider(Field field)
     {
@@ -101,17 +119,17 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
         foreach (var field in _fields.Values)
         {
             string value = values[field.Policy.Key];
-            if (field.Input is ThemedFilterDropdown dropdown) dropdown.SetOptions(new[] { "Disabled", "Enabled", "Invalid — select a value" }, value == "0" ? 0 : value == "1" ? 1 : 2);
+            if (field.Input is ThemedFilterDropdown dropdown) dropdown.SetOptions(new[] { "No", "Yes", "Invalid — select a value" }, value == "0" ? 0 : value == "1" ? 1 : 2);
             else ((ThemedTextField)field.Input).Text = value;
             SyncSlider(field);
-            field.View.Text = field.Policy.Toggle ? (value == "0" ? "Disabled" : value == "1" ? "Enabled" : "Invalid setting") : IsMoney(field.Policy.Key) && decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal money) ? "₱" + money.ToString("0.00", CultureInfo.InvariantCulture) : value;
+            field.View.Text = field.Policy.Toggle ? (value == "0" ? "No" : value == "1" ? "Yes" : "Invalid setting") : IsMoney(field.Policy.Key) && decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal money) ? "₱" + money.ToString("0.00", CultureInfo.InvariantCulture) : value;
         }
     }
     private void ApplyPreset()
     {
         if (!_editing || _busy || !_permissions.Can(RolePermission.LibraryConfigurationEdit)) return;
         if (!ThemedMessageDialog.Confirm(FindForm(), "Use Suggested Preset", "Fill in a suggested starting policy: 7-day loans, 3 books, 48-hour pickup, one 7-day renewal, and ₱5 per overdue day after 1 grace day (₱100 cap). Review before saving. This is not an official school policy.", false, "Use Preset")) return;
-        SetValues(new Dictionary<string, string>(StringComparer.Ordinal) { ["LoanDays"] = "7", ["MaxActiveLoans"] = "3", ["ConditionalLendingEnabled"] = "0", ["RequestPendingDays"] = "7", ["ReservationPickupHours"] = "48", ["MaxRenewals"] = "1", ["RenewalDays"] = "7", ["AutoAllocateReservations"] = "0", ["FineDailyRate"] = "5.00", ["FineGraceDays"] = "1", ["FineCap"] = "100.00", ["FineBlockOutstanding"] = "0" });
+        SetValues(new Dictionary<string, string>(StringComparer.Ordinal) { ["LoanDays"] = "7", ["MaxActiveLoans"] = "3", ["ConditionalLendingEnabled"] = "0", ["RequestPendingDays"] = "7", ["ReservationPickupHours"] = "48", ["MaxRenewals"] = "1", ["RenewalDays"] = "7", ["AutoAllocateReservations"] = "0", ["FineDailyRate"] = "5.00", ["FineGraceDays"] = "1", ["FineCap"] = "100.00", ["FineBlockOutstanding"] = "0", ["BlockOverdueBorrowing"] = "1" });
     }
     protected override async void OnLoad(EventArgs e) { base.OnLoad(e); await LoadAsync(); }
     private void UpdateState()
@@ -172,7 +190,7 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
             for (int pass = 0; pass < 3; pass++)
             {
                 int width = Math.Max(1, _body.ClientSize.Width); var metrics = new ResponsiveSectionLayout(width);
-                var heights = _cards.Select(c => metrics.Padding * 2 + 32 + c.Fields.Count * 65 + 70).ToArray();
+                var heights = _cards.Select(c => metrics.Padding * 2 + 32 + c.Fields.Count * 65 + c.Fields.Count(f => f.Help != null) * 34 + 40).ToArray();
                 _body.Height = metrics.Place(_cards.Select(c => c.Card).ToArray(), heights, _scroll.ClientSize.Height);
                 foreach (var item in _cards)
                 {
@@ -183,8 +201,9 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
                         if (field.Slider != null && w >= 180) { field.Slider.Visible = _editing && field.Input.Visible; int inputWidth = 84; field.Slider.SetBounds(pad, y + 21, w - inputWidth - 8, 40); field.Input.SetBounds(pad + w - inputWidth, y + 21, inputWidth, 40); }
                         else { field.Input.SetBounds(pad, y + 21, w, 40); if (field.Slider != null) field.Slider.Visible = false; }
                         y += 65;
+                        if (field.Help != null) { field.Help.SetBounds(pad, y - 2, w, 34); y += 34; }
                     }
-                    item.Note.SetBounds(pad, y + 4, w, 66);
+                    item.Note.SetBounds(pad, y + 4, w, 36);
                 }
                 _scroll.RefreshMetrics(); if (_body.ClientSize.Width == width) break;
             }
@@ -196,7 +215,7 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
         base.ApplyTheme(); var c = Theme.Colors; _body.BackColor = c.Background; _header.ApplyTheme();
         foreach (var item in _cards)
         {
-            foreach (var field in item.Fields) { field.Caption.Font = Theme.Body; field.Caption.ForeColor = c.Text; field.Caption.BackColor = c.Surface; field.View.Font = Theme.BodyStrong; field.View.BackColor = c.SurfaceAlt; field.View.ForeColor = c.Text; if (field.Slider != null) { field.Slider.BackColor = c.Surface; field.Slider.Invalidate(); } }
+            foreach (var field in item.Fields) { field.Caption.Font = Theme.Body; field.Caption.ForeColor = c.Text; field.Caption.BackColor = c.Surface; field.View.Font = Theme.BodyStrong; field.View.BackColor = c.SurfaceAlt; field.View.ForeColor = c.Text; if (field.Help != null) { field.Help.Font = Theme.Caption; field.Help.ForeColor = c.TextMuted; field.Help.BackColor = c.Surface; } if (field.Slider != null) { field.Slider.BackColor = c.Surface; field.Slider.Invalidate(); } }
             item.Note.Font = Theme.Caption; item.Note.ForeColor = c.TextMuted; item.Note.BackColor = c.Surface;
         }
         _primary.Font = _cancel.Font = _preset.Font = Theme.BodyStrong;

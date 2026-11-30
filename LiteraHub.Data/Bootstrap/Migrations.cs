@@ -30,6 +30,15 @@ internal static class Migrations
         new Migration(22, "Add conservative physical condition classifications", V22()),
         new Migration(23, "Integrate physical copy inventory and condition history", V23()),
         new Migration(24, "Grant library configuration permissions", V24()),
+        new Migration(25, "Configure overdue borrowing restriction", V25()),
+    };
+
+    private static string[] V25() => new[]
+    {
+        """
+        IF NOT EXISTS(SELECT 1 FROM dbo.Settings WHERE SettingKey=N'BlockOverdueBorrowing')
+            INSERT dbo.Settings(SettingKey,SettingValue) VALUES(N'BlockOverdueBorrowing',N'1');
+        """
     };
 
     private static string[] V24() => new[]
