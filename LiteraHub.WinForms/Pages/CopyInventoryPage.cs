@@ -43,8 +43,8 @@ internal sealed class CopyInventoryPage : ThemedUserControl
     private bool _busy, _loaded;
     private int _page = 1, _sortIndex, _hoverRow = -1, _hoverColumn = -1;
     private int PageSize => new[] { 10, 25, 50, 100 }[_size.SelectedIndex];
-    private bool CanAdd => _book.IsActive && _permissions.Can(RolePermission.BooksAdd);
-    private bool CanInspect(PhysicalBookCopy copy) => _book.IsActive && _permissions.Can(RolePermission.BooksEdit) && copy.State is not ("Borrowed" or "Reserved" or "Retired");
+    private bool CanAdd => _book.IsActive && _permissions.Can(RolePermission.BooksAddCopy);
+    private bool CanInspect(PhysicalBookCopy copy) => _book.IsActive && _permissions.Can(RolePermission.BooksInspectCopy) && copy.State is not ("Borrowed" or "Reserved" or "Retired");
     public bool IsBusy => _busy;
     public event EventHandler? BackRequested;
 

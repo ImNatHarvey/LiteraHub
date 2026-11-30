@@ -57,7 +57,7 @@ public sealed class CopyInventoryRepository(IDbConnectionFactory factory, ISessi
         var actor = Actor;
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
-        await AuthorizeAsync(db, tx, actor, RolePermission.BooksAdd);
+        await AuthorizeAsync(db, tx, actor, RolePermission.BooksAddCopy);
         await LockBookAsync(db, tx, bookId, true);
         int id = await BookCopyInventory.AddAsync(db, tx, bookId, input, actor.UserId);
         await BookCopyInventory.SyncAsync(db, tx, bookId);
@@ -72,7 +72,7 @@ public sealed class CopyInventoryRepository(IDbConnectionFactory factory, ISessi
         var actor = Actor;
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
-        await AuthorizeAsync(db, tx, actor, RolePermission.BooksEdit);
+        await AuthorizeAsync(db, tx, actor, RolePermission.BooksInspectCopy);
         await LockBookAsync(db, tx, bookId, true);
         var copy = await BookCopyInventory.FindAsync(db, tx, bookId, copyId);
         if (copy is null || !copy.Revision.SequenceEqual(expectedRevision)) throw new InvalidOperationException("Copy not found or changed. Reload before editing.");

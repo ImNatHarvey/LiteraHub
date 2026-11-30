@@ -46,6 +46,12 @@ public enum RolePermission
     LibraryConfigurationEdit,
     BorrowReturnManageRequests,
     BorrowReturnReviewRenewals,
+    BooksAddCopy,
+    BooksInspectCopy,
+    StudentsProvisionAccounts,
+    StudentsChangeAccountStatus,
+    StudentsRecoverAccounts,
+
 }
 
 

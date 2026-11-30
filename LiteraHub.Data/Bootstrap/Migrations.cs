@@ -32,6 +32,26 @@ internal static class Migrations
         new Migration(24, "Grant library configuration permissions", V24()),
         new Migration(25, "Configure overdue borrowing restriction", V25()),
         new Migration(26, "Separate request and renewal permissions", V26()),
+        new Migration(27, "Separate copy and student account permissions", V27()),
+    };
+
+    private static string[] V27() => new[]
+    {
+        """
+        INSERT dbo.RolePermissions(RoleId, PermissionKey)
+        SELECT r.RoleId, p.NewKey FROM dbo.Roles r
+        CROSS JOIN (VALUES
+          (N'BooksAdd',N'BooksView',N'BooksAddCopy'),
+          (N'BooksEdit',N'BooksView',N'BooksInspectCopy'),
+          (N'StudentsManageAccounts',N'StudentsView',N'StudentsProvisionAccounts'),
+          (N'StudentsManageAccounts',N'StudentsView',N'StudentsChangeAccountStatus'),
+          (N'StudentsManageAccounts',N'StudentsView',N'StudentsRecoverAccounts')
+        ) p(OldKey,ViewKey,NewKey)
+        WHERE r.Name NOT IN(N'Borrower',N'Student')
+          AND EXISTS(SELECT 1 FROM dbo.RolePermissions x WHERE x.RoleId=r.RoleId AND x.PermissionKey=p.OldKey)
+          AND EXISTS(SELECT 1 FROM dbo.RolePermissions x WHERE x.RoleId=r.RoleId AND x.PermissionKey=p.ViewKey)
+          AND NOT EXISTS(SELECT 1 FROM dbo.RolePermissions x WHERE x.RoleId=r.RoleId AND x.PermissionKey=p.NewKey);
+        """
     };
 
     private static string[] V26() => new[]

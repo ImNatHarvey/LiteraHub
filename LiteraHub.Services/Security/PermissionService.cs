@@ -71,25 +71,28 @@ public sealed class PermissionService : IPermissionService
         RolePermission? requiredView = permission switch
         {
             RolePermission.BooksView or RolePermission.BooksAdd or RolePermission.BooksEdit or
-                RolePermission.BooksArchiveRestore or RolePermission.BooksDelete => RolePermission.BooksView,
+                RolePermission.BooksArchiveRestore or RolePermission.BooksDelete or RolePermission.BooksAddCopy or RolePermission.BooksInspectCopy => RolePermission.BooksView,
             RolePermission.AuthorsView or RolePermission.AuthorsAdd or RolePermission.AuthorsEdit or
                 RolePermission.AuthorsArchiveRestore or RolePermission.AuthorsDelete => RolePermission.AuthorsView,
             RolePermission.CategoriesView or RolePermission.CategoriesAdd or RolePermission.CategoriesEdit or
                 RolePermission.CategoriesArchiveRestore or RolePermission.CategoriesDelete => RolePermission.CategoriesView,
             RolePermission.StudentsView or RolePermission.StudentsAdd or RolePermission.StudentsEdit or
-                RolePermission.StudentsArchiveRestore or RolePermission.StudentsDelete or RolePermission.StudentsManageAccounts => RolePermission.StudentsView,
+                RolePermission.StudentsArchiveRestore or RolePermission.StudentsDelete or RolePermission.StudentsManageAccounts or RolePermission.StudentsProvisionAccounts or RolePermission.StudentsChangeAccountStatus or RolePermission.StudentsRecoverAccounts => RolePermission.StudentsView,
             RolePermission.UsersView or RolePermission.UsersAdd or RolePermission.UsersEdit or
                 RolePermission.UsersArchiveRestore or RolePermission.UsersDelete => RolePermission.UsersView,
             RolePermission.RolesView or RolePermission.RolesAdd or RolePermission.RolesEdit or
                 RolePermission.RolesArchiveRestore or RolePermission.RolesDelete => RolePermission.RolesView,
             RolePermission.BorrowReturnView or RolePermission.BorrowReturnBorrow or
                 RolePermission.BorrowReturnReturn or RolePermission.BorrowReturnRecordPayment or
-                RolePermission.BorrowReturnWaiveFine => RolePermission.BorrowReturnView,
+                RolePermission.BorrowReturnWaiveFine or RolePermission.BorrowReturnManageRequests or
+                RolePermission.BorrowReturnReviewRenewals => RolePermission.BorrowReturnView,
             RolePermission.ReportsView or RolePermission.ReportsExport => RolePermission.ReportsView,
             RolePermission.LibraryConfigurationView or RolePermission.LibraryConfigurationEdit => RolePermission.LibraryConfigurationView,
             RolePermission.ActivityLogView => RolePermission.ActivityLogView,
             _ => null
         };
+        if (permission is RolePermission.StudentsProvisionAccounts or RolePermission.StudentsChangeAccountStatus or RolePermission.StudentsRecoverAccounts)
+            if (!keys.Contains(nameof(RolePermission.StudentsManageAccounts))) return false;
         return requiredView.HasValue && keys.Contains(requiredView.Value.ToString());
     }
 }

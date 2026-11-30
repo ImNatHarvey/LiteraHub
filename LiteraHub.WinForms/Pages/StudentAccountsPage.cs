@@ -292,6 +292,9 @@ public sealed class StudentAccountsPage : ThemedUserControl
     private StudentAccountRow? ProvisionTarget => SelectedAccount;
     private int? SelectedPending => SelectedAccount is { StudentId: > 0, StudentActive: true, UserId: null } account ? account.PendingRegistrationId : null;
     private bool CanManage => !_busy && _loaded && _permissions.Can(RolePermission.StudentsManageAccounts);
+    private bool CanProvisionAccounts => _permissions.Can(RolePermission.StudentsProvisionAccounts);
+    private bool CanChangeAccountStatus => _permissions.Can(RolePermission.StudentsChangeAccountStatus);
+    private bool CanRecoverAccounts => _permissions.Can(RolePermission.StudentsRecoverAccounts);
     private void RefreshActions()
     {
         bool enabled = CanManage;
@@ -302,11 +305,11 @@ public sealed class StudentAccountsPage : ThemedUserControl
         if (!enabled) _prev.Enabled = _next.Enabled = false;
         var account = SelectedAccount;
         bool pending = SelectedPending.HasValue;
-        bool canProvision = enabled && account is { StudentId: > 0, StudentActive: true, UserId: null };
-        bool canReject = enabled && pending;
-        bool canToggle = enabled && account is { IsStudentAccount: true } &&
+        bool canProvision = enabled && CanProvisionAccounts && account is { StudentId: > 0, StudentActive: true, UserId: null };
+        bool canReject = enabled && CanProvisionAccounts && pending;
+        bool canToggle = enabled && CanChangeAccountStatus && account is { IsStudentAccount: true } &&
             (account.AccountActive || account.StudentActive && account.RoleActive);
-        bool canReset = enabled && account is { IsStudentAccount: true, AccountActive: true, StudentActive: true, RoleActive: true };
+        bool canReset = enabled && CanRecoverAccounts && account is { IsStudentAccount: true, AccountActive: true, StudentActive: true, RoleActive: true };
         bool canUnlock = canReset && (account!.LoginLocked || account.RecoveryLocked);
 
         // Recompute ALL actions on every detail transition. Do not use Control.Visible
@@ -528,7 +531,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
     }
     private async Task ProvisionAsync()
     {
-        if (!CanManage || ProvisionTarget is not { StudentId: > 0, StudentActive: true, UserId: null } target) return;
+        if (!CanManage || !CanProvisionAccounts || ProvisionTarget is not { StudentId: > 0, StudentActive: true, UserId: null } target) return;
         int? registrationId = SelectedPending;
         using var dialog = new StudentProvisionDialog(target.StudentNo, target.FullName, registrationId.HasValue);
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
@@ -539,21 +542,21 @@ public sealed class StudentAccountsPage : ThemedUserControl
     }
     private async Task RejectAsync(bool notEligible)
     {
-        if (!CanManage || SelectedPending is not int id) return;
+        if (!CanManage || !CanProvisionAccounts || SelectedPending is not int id) return;
         string reason = notEligible ? "student not eligible" : "identity not verified";
         if (!ThemedMessageDialog.Confirm(FindForm(), "Reject Registration", $"Reject request #{id}: {reason}? The review will be retained.", true, "Reject")) return;
         await MutateAsync(() => _repository.RejectAsync(id, notEligible));
     }
     private async Task ChangeActiveAsync()
     {
-        if (!CanManage || SelectedAccount is not { IsStudentAccount: true, UserId: int id } account) return;
+        if (!CanManage || !CanChangeAccountStatus || SelectedAccount is not { IsStudentAccount: true, UserId: int id } account) return;
         bool active = !account.AccountActive; string action = active ? "Enable" : "Disable";
         if (!ThemedMessageDialog.Confirm(FindForm(), action + " Student Account", active ? $"Enable the linked account for {account.FullName}? Only active students may sign in." : $"Disable software access for {account.FullName}? Existing sessions will end. The student record and borrowing history remain unchanged.", !active, action)) return;
         await MutateAsync(() => _repository.SetActiveAsync(id, active));
     }
     private async Task ResetAsync()
     {
-        if (!CanManage || SelectedAccount is not { IsStudentAccount: true, UserId: int id, AccountActive: true, StudentActive: true, RoleActive: true } account) return;
+        if (!CanManage || !CanRecoverAccounts || SelectedAccount is not { IsStudentAccount: true, UserId: int id, AccountActive: true, StudentActive: true, RoleActive: true } account) return;
         if (!ThemedMessageDialog.Confirm(FindForm(), "Reset Student Credentials", $"Confirm you have personally verified the identity and enrollment of {account.FullName}. Resetting issues a new temporary password and passkey, invalidates the old credentials and ends existing sessions.", true, "Verified — Reset")) return;
         await MutateAsync(async () => {
             var credentials = await _repository.ResetCredentialsAsync(id, true);
@@ -562,7 +565,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
     }
     private async Task UnlockAsync()
     {
-        if (!CanManage || SelectedAccount is not { IsStudentAccount: true, UserId: int id } account) return;
+        if (!CanManage || !CanRecoverAccounts || SelectedAccount is not { IsStudentAccount: true, UserId: int id } account) return;
         if (!ThemedMessageDialog.Confirm(FindForm(), "Unlock Student Account", $"Confirm that you verified {account.FullName}'s identity. Clear login and recovery attempt limits?", false, "Verified — Unlock")) return;
         await MutateAsync(() => _repository.UnlockAsync(id, true));
     }

@@ -60,12 +60,14 @@ public sealed class StudentAccountRepository(IDbConnectionFactory factory, IPass
 {
     private UserSession Actor => session.Current ?? throw new UnauthorizedAccessException("Sign in first.");
 
-    private static async Task AuthorizeAsync(DbConnection db, DbTransaction tx, UserSession actor)
+    private static async Task AuthorizeAsync(DbConnection db, DbTransaction tx, UserSession actor, RolePermission action = RolePermission.StudentsManageAccounts)
     {
         if (actor.StudentId.HasValue || string.Equals(actor.RoleName, RoleNames.Borrower, StringComparison.OrdinalIgnoreCase))
             throw new RolePermissionDeniedException(RolePermission.StudentsManageAccounts);
         await DelegationGuard.LoadAsync(db, tx, actor, RolePermission.StudentsManageAccounts, RolePermission.StudentsView);
-        if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.Users WHERE UserId=@UserId AND StudentId IS NULL", new { actor.UserId }, tx) != 1)
+        if (action != RolePermission.StudentsManageAccounts)
+            await DelegationGuard.LoadAsync(db, tx, actor, action, RolePermission.StudentsView);
+        if (await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.Users WHERE UserId=@UserId AND StudentId IS NULL AND SessionVersion=@SessionVersion", actor, tx) != 1)
             throw new RolePermissionDeniedException(RolePermission.StudentsManageAccounts);
     }
 
@@ -131,7 +133,7 @@ public sealed class StudentAccountRepository(IDbConnectionFactory factory, IPass
         var actor = Actor;
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
-        await AuthorizeAsync(db, tx, actor);
+        await AuthorizeAsync(db, tx, actor, RolePermission.StudentsProvisionAccounts);
         int changed = await db.ExecuteAsync("""
             UPDATE dbo.StudentRegistrations SET Status='Rejected',ReviewedAt=SYSUTCDATETIME(),ReviewerUserId=@UserId,DecisionCode=@Code
             WHERE RegistrationId=@registrationId AND Status='Pending' AND ExpiresAt>SYSUTCDATETIME();
@@ -151,7 +153,7 @@ public sealed class StudentAccountRepository(IDbConnectionFactory factory, IPass
         string passkeyHash = await Task.Run(() => hasher.Hash(passkey));
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
-        await AuthorizeAsync(db, tx, actor);
+        await AuthorizeAsync(db, tx, actor, RolePermission.StudentsProvisionAccounts);
         await ExpireAsync(db, tx);
         var pending = await db.QuerySingleOrDefaultAsync<int?>("SELECT RegistrationId FROM dbo.StudentRegistrations WITH (UPDLOCK,HOLDLOCK) WHERE StudentId=@studentId AND Status='Pending' AND ExpiresAt>SYSUTCDATETIME()", new { studentId }, tx);
         if (pending != registrationId) throw new InvalidOperationException("Review the current registration before provisioning.");
@@ -217,7 +219,7 @@ public sealed class StudentAccountRepository(IDbConnectionFactory factory, IPass
         var actor = Actor;
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
-        await AuthorizeAsync(db, tx, actor);
+        await AuthorizeAsync(db, tx, actor, RolePermission.StudentsChangeAccountStatus);
         int changed = await db.ExecuteAsync("""
             UPDATE u SET IsActive=@active,DisabledByStudentArchive=0,SessionVersion=SessionVersion+1
             FROM dbo.Users u JOIN dbo.Roles r ON r.RoleId=u.RoleId JOIN dbo.Students s ON s.StudentId=u.StudentId
@@ -238,7 +240,7 @@ public sealed class StudentAccountRepository(IDbConnectionFactory factory, IPass
         string passkeyHash = await Task.Run(() => hasher.Hash(passkey));
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
-        await AuthorizeAsync(db, tx, actor);
+        await AuthorizeAsync(db, tx, actor, RolePermission.StudentsRecoverAccounts);
         string? username = await db.QuerySingleOrDefaultAsync<string>($$"""
             UPDATE u SET PasswordHash=@passwordHash,RecoveryPasskeyHash=@passkeyHash,RecoveryPasskeyCreatedAt=SYSUTCDATETIME(),
                 MustChangePassword=1,LoginFailures=0,LoginLockedUntil=NULL,RecoveryFailures=0,RecoveryLockedUntil=NULL,
@@ -259,7 +261,7 @@ public sealed class StudentAccountRepository(IDbConnectionFactory factory, IPass
         var actor = Actor;
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
-        await AuthorizeAsync(db, tx, actor);
+        await AuthorizeAsync(db, tx, actor, RolePermission.StudentsRecoverAccounts);
         int changed = await db.ExecuteAsync($$"""
             UPDATE u SET LoginFailures=0,LoginLockedUntil=NULL,RecoveryFailures=0,RecoveryLockedUntil=NULL
             FROM dbo.Users u JOIN dbo.Roles r ON r.RoleId=u.RoleId
