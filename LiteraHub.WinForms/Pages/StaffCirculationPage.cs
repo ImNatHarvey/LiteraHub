@@ -50,7 +50,8 @@ internal sealed class StaffCirculationPage : ThemedUserControl
     private static string Date(DateTime? d) => d?.ToString("MMM dd, yyyy", CultureInfo.InvariantCulture) ?? "—";
     private static string Stamp(DateTime? d) => d.HasValue ? d.Value.ToString("MMM dd, yyyy HH:mm", CultureInfo.InvariantCulture) + " UTC" : "—";
     private static string Money(decimal value) => "₱" + value.ToString("N2", CultureInfo.InvariantCulture);
-    private bool CanReview => _permissions.Can(RolePermission.BorrowReturnBorrow);
+    private bool CanManageRequests => _permissions.Can(RolePermission.BorrowReturnManageRequests);
+    private bool CanReviewRenewals => _permissions.Can(RolePermission.BorrowReturnReviewRenewals);
 
     public StaffCirculationPage(IBookRequestRepository requests, IRenewalRepository renewals, IFineRepository fines, IPermissionService permissions)
     {
@@ -214,7 +215,7 @@ internal sealed class StaffCirculationPage : ThemedUserControl
     {
         page.AddCard("Request Information", IconChar.Book, new[] { ("Request ID", row.RequestId.ToString()), ("Student ID", row.StudentNo), ("Book Title", row.Title), ("Status", Friendly(row.Status)), ("Physical Copy", row.CopyId.HasValue ? $"CPY-{row.CopyId.Value:D8}" : "Not Allocated"), ("Loan ID", row.BorrowId?.ToString() ?? "—") });
         page.AddCard("Schedule", IconChar.Clock, new[] { ("Submitted", Stamp(row.SubmittedAt)), ("Request Deadline", Stamp(row.PendingUntil)), ("Pickup Deadline", Stamp(row.PickupUntil)), ("Reviewed", Stamp(row.ReviewedAt)), ("Closed", Stamp(row.ClosedAt)) });
-        if (!CanReview || row.Status is not ("Pending" or "Ready"))
+        if (!CanManageRequests || row.Status is not ("Pending" or "Ready"))
         {
             page.AddCard("Transaction Outcome", IconChar.CheckCircle, new[] { ("Status", Friendly(row.Status)), ("Reviewed", Stamp(row.ReviewedAt)), ("Closed", Stamp(row.ClosedAt)), ("Next Action", row.Status is "Pending" or "Ready" ? "Authorized staff review required" : "No further action") });
             return;
@@ -232,7 +233,7 @@ internal sealed class StaffCirculationPage : ThemedUserControl
     {
         page.AddCard("Renewal Information", IconChar.Book, new[] { ("Renewal ID", row.RenewalId.ToString()), ("Loan ID", row.BorrowId.ToString()), ("Student Record ID", row.StudentId.ToString()), ("Book Title", row.Title), ("Status", Friendly(row.Status)) });
         page.AddCard("Extension", IconChar.Clock, new[] { ("Original Due Date", Date(row.OriginalDueDate)), ("Extension Days", row.ExtensionDays.ToString()), ("New Due Date", Date(row.NewDueDate)), ("Submitted", Stamp(row.SubmittedAt)), ("Reviewed", Stamp(row.ReviewedAt)) });
-        if (!CanReview || row.Status != "Pending")
+        if (!CanReviewRenewals || row.Status != "Pending")
         {
             page.AddCard("Transaction Outcome", IconChar.CheckCircle, new[] { ("Status", Friendly(row.Status)), ("Reviewed", Stamp(row.ReviewedAt)), ("New Due Date", Date(row.NewDueDate)), ("Next Action", row.Status == "Pending" ? "Authorized staff review required" : "No further action") });
             return;

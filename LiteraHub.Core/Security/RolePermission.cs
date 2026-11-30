@@ -44,6 +44,8 @@ public enum RolePermission
     BorrowReturnWaiveFine,
     LibraryConfigurationView,
     LibraryConfigurationEdit,
+    BorrowReturnManageRequests,
+    BorrowReturnReviewRenewals,
 }
 
 

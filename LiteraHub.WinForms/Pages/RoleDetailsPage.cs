@@ -18,7 +18,9 @@ public sealed class RoleDetailsPage : ThemedUserControl
     private readonly RoleDefinition? _role;
     private readonly HashSet<RolePermission> _original;
     private readonly Dictionary<RolePermission, CheckBox> _checks = new();
-    private readonly List<(ThemedSectionCard Panel, Label Heading, CheckBox[] Checks)> _groups = new();
+    private readonly List<(ThemedSectionCard Panel, Label Heading, CheckBox[] Checks, CenteredIconButton Toggle, Label Note, string Title)> _groups = new();
+    private readonly HashSet<ThemedSectionCard> _expanded = new();
+    private readonly ToolTip _permissionTips = new();
     private readonly TableLayoutPanel _root = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
     private readonly DetailsPageHeader _header = new() { Dock = DockStyle.Fill };
     private readonly DetailsActionFooter _footer = new() { Dock = DockStyle.Fill, UseStudentSizing = true };
@@ -81,18 +83,54 @@ public sealed class RoleDetailsPage : ThemedUserControl
         _primary.Paint += (_, e) => PaintActionIcon(e, _primary, 0);
         _archive.Paint += (_, e) => PaintActionIcon(e, _archive, 1);
         _delete.Paint += (_, e) => PaintActionIcon(e, _delete, 2);
-        foreach (var group in new[] { ("Books", "Books"), ("Authors", "Authors"), ("Categories", "Categories"), ("Students", "Students"), ("Users", "Users"), ("Roles", "Roles & Permissions"), ("BorrowReturn", "Borrow & Return"), ("Reports", "Reports"), ("ActivityLog", "Activity Log"), ("LibraryConfiguration", "Configuration (Owner only)") })
+        // These are display groups only: persisted keys and dependencies remain unchanged.
+        var groups = new (string Prefix, string Title, string Note, RolePermission[] Keys)[]
         {
-            var heading = new Label { Text = group.Item2, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft };
-            var panel = new ThemedSectionCard(heading, IconChar.Lock); var boxes = new List<CheckBox>();
-            foreach (var permission in Enum.GetValues<RolePermission>().Where(p => p.ToString().StartsWith(group.Item1, StringComparison.Ordinal)))
+            ("Books", "Books & Physical Copies", "View includes copy history; Add includes new copies; Edit includes copy inspection and inventory changes.", Keys("Books")),
+            ("Authors", "Authors", "Manage author records.", Keys("Authors")),
+            ("Categories", "Categories", "Manage category records.", Keys("Categories")),
+            ("Students", "Students & Accounts", "Manage Accounts covers student account administration; student records have separate CRUD permissions.", Keys("Students")),
+            ("BorrowReturn", "Borrow & Return", "View includes circulation records. Borrow Book covers direct checkout.", Keys("BorrowReturn").Where(p => p is not (RolePermission.BorrowReturnRecordPayment or RolePermission.BorrowReturnWaiveFine or RolePermission.BorrowReturnManageRequests or RolePermission.BorrowReturnReviewRenewals)).ToArray()),
+            ("BorrowReturn", "Requests & Reservations", "Approve, reject, cancel, expire and confirm pickup; also permits reservation maintenance. Requires Borrow & Return View.", new[] { RolePermission.BorrowReturnManageRequests }),
+            ("BorrowReturn", "Renewals", "Approve or reject renewal requests. Requires Borrow & Return View.", new[] { RolePermission.BorrowReturnReviewRenewals }),
+            ("BorrowReturn", "Fines & Payments", "Viewing fines requires Borrow & Return View. Payment and waiver actions also require that permission.", new[] { RolePermission.BorrowReturnRecordPayment, RolePermission.BorrowReturnWaiveFine }),
+            ("Users", "Staff Accounts", "Manage staff accounts within existing account protection rules.", Keys("Users")),
+            ("Roles", "Roles & Permissions", "Manage roles within existing delegation safeguards.", Keys("Roles")),
+            ("Reports", "Reports", "Report permissions are reserved for the reporting module.", Keys("Reports")),
+            ("ActivityLog", "Activity Log", "Reserved for the Activity Log module.", Keys("ActivityLog")),
+            ("LibraryConfiguration", "Library Configuration", "System Owner only. Assigning these keys cannot grant access to another account.", Keys("LibraryConfiguration"))
+        };
+        foreach (var group in groups)
+        {
+            var heading = new Label { Text = group.Title, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            var panel = new ThemedSectionCard(heading, IconChar.Lock);
+            var boxes = new List<CheckBox>();
+            foreach (var permission in group.Keys)
             {
-                var suffix = permission.ToString()[group.Item1.Length..];
-                var box = new PermissionCheckBox { Text = suffix == "ArchiveRestore" ? "Archive / Restore" : suffix == "ManageAccounts" ? "Manage Accounts" : suffix, AutoSize = false, AccessibleName = group.Item2 + " " + suffix };
+                var suffix = permission.ToString()[group.Prefix.Length..];
+                string label = suffix switch
+                {
+                    "ArchiveRestore" => "Archive / Restore",
+                    "ManageAccounts" => "Manage Student Accounts",
+                    "Borrow" => "Borrow Book",
+                    "ManageRequests" => "Manage Requests",
+                    "ReviewRenewals" => "Review Renewals",
+                    "Return" => "Return Book",
+                    "RecordPayment" => "Record Payment",
+                    "WaiveFine" => "Waive Fine",
+                    _ => suffix
+                };
+                var box = new PermissionCheckBox { Text = label, AutoSize = false, AccessibleName = group.Title + " " + label };
+                _permissionTips.SetToolTip(box, label + " — " + group.Note);
                 _checks.Add(permission, box); boxes.Add(box); panel.Controls.Add(box);
-                box.CheckedChanged += (_, _) => PermissionChanged(permission, group.Item1);
+                box.CheckedChanged += (_, _) => PermissionChanged(permission, group.Prefix);
             }
-            _groups.Add((panel, heading, boxes.ToArray())); _content.Controls.Add(panel);
+            var toggle = new CenteredIconButton { Text = "", IconChar = IconChar.ChevronRight, IconSize = 14, AccessibleName = "Expand " + group.Title, Cursor = Cursors.Hand };
+            var note = new Label { Text = group.Note, UseMnemonic = false, TextAlign = ContentAlignment.TopLeft };
+            toggle.Click += (_, _) => { if (!_expanded.Add(panel)) _expanded.Remove(panel); Arrange(); };
+            panel.AddFields(toggle, note);
+            _permissionTips.SetToolTip(heading, group.Note);
+            _groups.Add((panel, heading, boxes.ToArray(), toggle, note, group.Title)); _content.Controls.Add(panel);
         }
         _validation.Register(_name, () => !string.IsNullOrWhiteSpace(_name.Text), "Role name is required.");
         _name.TextChanged += (_, _) => RefreshCaption();
@@ -104,9 +142,14 @@ public sealed class RoleDetailsPage : ThemedUserControl
         _delete.Click += async (_, _) => await DeleteAsync();
         _content.Resize += (_, _) => Arrange();
         _scroll.Resize += (_, _) => Arrange();
-        Disposed += (_, _) => _validation.Dispose();
+        Disposed += (_, _) => { _validation.Dispose(); _permissionTips.Dispose(); };
         Restore(); SetEditing(role is null); ApplyTheme(); Arrange();
     }
+
+    private static RolePermission[] Keys(string prefix) => Enum.GetValues<RolePermission>()
+        .Where(p => p.ToString().StartsWith(prefix, StringComparison.Ordinal)).ToArray();
+    private static bool OwnerOnly(RolePermission p) => p is RolePermission.LibraryConfigurationView or RolePermission.LibraryConfigurationEdit;
+    private bool CanSelectPermission(RolePermission p) => !OwnerOnly(p) && _grantable.Contains(p);
 
     private static CenteredIconButton SelectionButton(string text) => new() { Text = text, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Margin = Padding.Empty, IconSize = 16 };
 
@@ -132,7 +175,7 @@ public sealed class RoleDetailsPage : ThemedUserControl
         bool editPermissions = editing && _role?.IsSystem != true;
         _name.Visible = editPermissions; _description.Visible = editing;
         _viewName.Visible = !editPermissions; _viewDescription.Visible = !editing;
-        foreach (var pair in _checks) { pair.Value.Enabled = editPermissions && !_busy && _grantable.Contains(pair.Key); pair.Value.TabStop = pair.Value.Enabled; }
+        foreach (var pair in _checks) { pair.Value.Enabled = editPermissions && !_busy && CanSelectPermission(pair.Key); pair.Value.TabStop = pair.Value.Enabled; }
         _all.Visible = _clear.Visible = editPermissions;
         _primary.Visible = _canManageTarget && _permissions.Can(_role is null ? RolePermission.RolesAdd : RolePermission.RolesEdit);
         _archive.Visible = _canManageTarget && _role is { IsSystem: false } && _permissions.Can(RolePermission.RolesArchiveRestore);
@@ -150,7 +193,7 @@ public sealed class RoleDetailsPage : ThemedUserControl
     }
     private void PermissionChanged(RolePermission permission, string prefix)
     {
-        if (_setting || !_editing || _role?.IsSystem == true || !_grantable.Contains(permission)) return;
+        if (_setting || !_editing || _role?.IsSystem == true || !CanSelectPermission(permission)) return;
         _setting = true;
         try
         {
@@ -161,12 +204,12 @@ public sealed class RoleDetailsPage : ThemedUserControl
                 if (!view.Checked)
                 {
                     foreach (var pair in _checks.Where(p => p.Key.ToString().StartsWith(prefix, StringComparison.Ordinal)))
-                        if (pair.Key != permission) pair.Value.Checked = false;
+                        if (pair.Key != permission && CanSelectPermission(pair.Key)) pair.Value.Checked = false;
                 }
             }
             else if (_checks[permission].Checked)
             {
-                view.Checked = true;
+                if (CanSelectPermission(_checks.First(p => ReferenceEquals(p.Value, view)).Key)) view.Checked = true;
             }
         }
         finally { _setting = false; }
@@ -176,18 +219,23 @@ public sealed class RoleDetailsPage : ThemedUserControl
     {
         if (!_editing || _busy || _role?.IsSystem == true) return;
         _setting = true;
-        try { foreach (var pair in _checks) pair.Value.Checked = value && _grantable.Contains(pair.Key); }
+        try { foreach (var pair in _checks) if (CanSelectPermission(pair.Key)) pair.Value.Checked = value; }
         finally { _setting = false; }
         UpdateCount();
     }
-    private void UpdateCount() => _count.Text = $"{_checks.Values.Count(b => b.Checked)} of {_checks.Count} permissions selected";
+    private void UpdateCount()
+    {
+        _count.Text = $"{_checks.Values.Count(b => b.Checked)} of {_checks.Count} permissions selected · Expand a group to review";
+        foreach (var group in _groups)
+            group.Heading.Text = $"{group.Title} ({group.Checks.Count(b => b.Checked)}/{group.Checks.Length})";
+    }
     private void RefreshCaption() { _nameLabel.Text = _name.HasValidationError ? "Role name • Required" : "Role name"; _nameLabel.ForeColor = _name.HasValidationError ? Theme.Colors.Danger : Theme.Colors.Text; }
     private void SetBusy(bool busy)
     {
         _busy = busy; _header.BackEnabled = !busy;
         foreach (var button in new[] { _primary, _archive, _delete, _cancel }) button.Enabled = !busy;
         _name.Enabled = _description.Enabled = !busy; _all.Enabled = _clear.Enabled = !busy;
-        foreach (var pair in _checks) pair.Value.Enabled = _editing && !busy && _role?.IsSystem != true && _grantable.Contains(pair.Key);
+        foreach (var pair in _checks) pair.Value.Enabled = _editing && !busy && _role?.IsSystem != true && CanSelectPermission(pair.Key);
     }
     private async Task SaveAsync()
     {
@@ -257,18 +305,32 @@ public sealed class RoleDetailsPage : ThemedUserControl
             int y = toolbarY + 80;
             for (int i = 0; i < _groups.Count; i += columns)
             {
-                int height = pad * 2 + 32;
-                foreach (var group in _groups.Skip(i).Take(columns)) height = Math.Max(height, pad * 2 + 32 + ((group.Checks.Length + 1) / 2) * 34);
+                int rowHeight = 0;
                 for (int j = 0; j < columns && i + j < _groups.Count; j++)
                 {
                     int gx = j * gap + j * usable / columns;
                     int gw = (j + 1) * usable / columns - j * usable / columns;
-                    var group = _groups[i + j]; group.Panel.SetBounds(gx, y, gw, height);
+                    var group = _groups[i + j];
+                    bool expanded = _expanded.Contains(group.Panel);
+                    int inner = Math.Max(1, gw - pad * 2);
+                    int noteHeight = TextRenderer.MeasureText(group.Note.Text, Theme.Caption, new Size(inner, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 10;
+                    int height = pad * 2 + 32 + (expanded ? group.Checks.Length * 34 + noteHeight : 0);
+                    group.Panel.SetBounds(gx, y, gw, height);
                     int gy = group.Panel.ArrangeHeading(gw, pad);
-                    int cw = Math.Max(1, (gw - 2 * pad) / 2);
-                    for (int k = 0; k < group.Checks.Length; k++) group.Checks[k].SetBounds(pad + (k % 2) * cw, gy + k / 2 * 34, cw, 32);
+                    group.Heading.Width = Math.Max(1, inner - 60);
+                    group.Toggle.SetBounds(gw - pad - 30, pad, 30, 26);
+                    group.Toggle.IconChar = expanded ? IconChar.ChevronDown : IconChar.ChevronRight;
+                    group.Toggle.AccessibleName = (expanded ? "Collapse " : "Expand ") + group.Title;
+                    for (int k = 0; k < group.Checks.Length; k++)
+                    {
+                        group.Checks[k].Visible = expanded;
+                        group.Checks[k].SetBounds(pad, gy + k * 34, inner, 32);
+                    }
+                    group.Note.Visible = expanded;
+                    group.Note.SetBounds(pad, gy + group.Checks.Length * 34 + 4, inner, noteHeight);
+                    rowHeight = Math.Max(rowHeight, height);
                 }
-                y += height + gap;
+                y += rowHeight + gap;
             }
             _content.Height = Math.Max(1, y - gap + 2); _scroll.RefreshMetrics();
         }
@@ -281,7 +343,7 @@ public sealed class RoleDetailsPage : ThemedUserControl
         foreach (var label in new[] { _infoHeading, _nameLabel, _descriptionLabel, _type, _notice, _permissionHeading, _count }) { label.ForeColor = c.Text; label.Font = Theme.Body; }
         _infoHeading.Font = _descriptionLabel.Font = _permissionHeading.Font = Theme.BodyStrong; _notice.ForeColor = _count.ForeColor = c.TextMuted;
         foreach (var label in new[] { _viewName, _viewDescription }) { label.BackColor = c.SurfaceAlt; label.ForeColor = c.Text; label.Font = Theme.BodyStrong; label.Invalidate(); }
-        foreach (var group in _groups) { group.Panel.BackColor = c.Surface; group.Heading.ForeColor = c.Text; group.Heading.Font = Theme.BodyStrong; foreach (var box in group.Checks) { box.BackColor = c.Surface; box.ForeColor = c.Text; box.Font = Theme.Body; box.Invalidate(); } }
+        foreach (var group in _groups) { group.Panel.BackColor = c.Surface; group.Heading.ForeColor = c.Text; group.Heading.Font = Theme.BodyStrong; group.Note.Font = Theme.Caption; group.Note.ForeColor = c.TextMuted; group.Note.BackColor = c.Surface; group.Toggle.IconColor = c.Accent; SemanticActionStyle.Apply(group.Toggle, SemanticAction.Neutral); foreach (var box in group.Checks) { box.BackColor = c.Surface; box.ForeColor = c.Text; box.Font = Theme.Body; box.Invalidate(); } }
         foreach (var button in new Button[] { _primary, _archive, _delete, _cancel, _all, _clear })
         {
             button.Font = Theme.BodyStrong; button.BackColor = c.Surface; button.ForeColor = c.Text;

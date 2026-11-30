@@ -31,6 +31,20 @@ internal static class Migrations
         new Migration(23, "Integrate physical copy inventory and condition history", V23()),
         new Migration(24, "Grant library configuration permissions", V24()),
         new Migration(25, "Configure overdue borrowing restriction", V25()),
+        new Migration(26, "Separate request and renewal permissions", V26()),
+    };
+
+    private static string[] V26() => new[]
+    {
+        """
+        INSERT dbo.RolePermissions(RoleId, PermissionKey)
+        SELECT r.RoleId, p.PermissionKey FROM dbo.Roles r
+        CROSS JOIN (VALUES(N'BorrowReturnManageRequests'),(N'BorrowReturnReviewRenewals')) p(PermissionKey)
+        WHERE r.Name NOT IN(N'Borrower',N'Student')
+          AND EXISTS(SELECT 1 FROM dbo.RolePermissions x WHERE x.RoleId=r.RoleId AND x.PermissionKey=N'BorrowReturnBorrow')
+          AND EXISTS(SELECT 1 FROM dbo.RolePermissions x WHERE x.RoleId=r.RoleId AND x.PermissionKey=N'BorrowReturnView')
+          AND NOT EXISTS(SELECT 1 FROM dbo.RolePermissions x WHERE x.RoleId=r.RoleId AND x.PermissionKey=p.PermissionKey);
+        """
     };
 
     private static string[] V25() => new[]

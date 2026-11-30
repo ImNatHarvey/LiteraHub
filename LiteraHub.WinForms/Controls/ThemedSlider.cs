@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -12,16 +13,19 @@ public sealed class ThemedSlider : Control
     private int _minimum, _maximum = 100, _value;
     private bool _dragging, _hover;
     public event EventHandler? ValueChanged;
+    [DefaultValue(0)]
     public int Minimum
     {
         get => _minimum;
         set { _minimum = value; if (_maximum < value) _maximum = value; Value = _value; Invalidate(); }
     }
+    [DefaultValue(100)]
     public int Maximum
     {
         get => _maximum;
         set { _maximum = Math.Max(_minimum, value); Value = _value; Invalidate(); }
     }
+    [DefaultValue(0)]
     public int Value
     {
         get => _value;
@@ -33,7 +37,9 @@ public sealed class ThemedSlider : Control
             ValueChanged?.Invoke(this, EventArgs.Empty);
         }
     }
+    [DefaultValue(1)]
     public int SmallChange { get; set; } = 1;
+    [DefaultValue(5)]
     public int LargeChange { get; set; } = 5;
     public ThemedSlider()
     {

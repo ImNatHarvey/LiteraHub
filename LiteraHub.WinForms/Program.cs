@@ -195,7 +195,7 @@ internal static class Program
                 students,
                 staffUsers, roles, profile, studentAccounts, circulationMaintenance, copyInventory, configuration);
 
-            using (var maintenance = permissions.Can(RolePermission.BorrowReturnBorrow)
+            using (var maintenance = permissions.Can(RolePermission.BorrowReturnManageRequests)
                 ? new CirculationMaintenanceHost(shell, circulationMaintenance) : null)
             {
                 shell.ShowDialog();

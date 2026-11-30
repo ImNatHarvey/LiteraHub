@@ -320,7 +320,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         var actor = Actor;
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
-        await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+        await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnManageRequests);
         var identity = await RequestIdentityAsync(db, tx, requestId);
         await LockStudentAsync(db, tx, identity.StudentId, true);
         var book = await LockBookAsync(db, tx, identity.BookId);
@@ -351,7 +351,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         var actor = Actor;
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
-        await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+        await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnManageRequests);
         var identity = await RequestIdentityAsync(db, tx, requestId);
         await LockStudentAsync(db, tx, identity.StudentId, true);
         var book = await LockBookAsync(db, tx, identity.BookId);
@@ -403,7 +403,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
         int? own = null;
         if (target == "Cancelled" && StudentAccountPolicy.IsStudentRole(actor.RoleName)) own = await OwnStudentAsync(db, tx, actor);
-        else await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+        else await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnManageRequests);
         var identity = await RequestIdentityAsync(db, tx, requestId, own);
         if (own.HasValue && own.Value != identity.StudentId) throw new InvalidOperationException("Request unavailable.");
         await LockStudentAsync(db, tx, identity.StudentId, false);
@@ -541,7 +541,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         var actor = Actor;
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
-        await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+        await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnReviewRenewals);
         var row = await db.QuerySingleOrDefaultAsync<RenewalRow>("SELECT RenewalId,BorrowId,Status,OriginalDueDate,ExtensionDays FROM dbo.LoanRenewals WITH (READCOMMITTEDLOCK) WHERE RenewalId=@renewalId", new { renewalId }, tx)
             ?? throw new InvalidOperationException("Renewal unavailable.");
         var loan = await ReadRenewalLoanAsync(db, tx, row.BorrowId);
@@ -792,7 +792,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         {
             await db.OpenAsync(cancellationToken);
             await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-            await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+            await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnManageRequests);
             string? setting = await db.QuerySingleOrDefaultAsync<string>(
                 "SELECT SettingValue FROM dbo.Settings WHERE SettingKey=N'AutoAllocateReservations'", transaction: tx);
             autoAllocate = allocate ?? (setting == "1");
@@ -821,7 +821,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
             {
                 await db.OpenAsync(cancellationToken);
                 await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-                await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+                await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnManageRequests);
                 int maxLoans = await RequestSettingAsync(db, tx, "MaxActiveLoans", 1000);
                 DateTime today = await TodayAsync(db, tx);
                 bool blockFines = await ReadFineBlockAsync(db, tx);
@@ -865,7 +865,7 @@ public sealed class CirculationRepository(IDbConnectionFactory factory, ISession
         {
             await db.OpenAsync(cancellationToken);
             await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-            await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnBorrow);
+            await AuthorizeAsync(db, tx, actor, RolePermission.BorrowReturnManageRequests);
             DateTime today = await TodayAsync(db, tx);
             // One due-soon and one overdue notification per actual due date (including after renewal).
             // Fixed provisional reminder windows: two calendar days for loans, 24 hours for pickup.
