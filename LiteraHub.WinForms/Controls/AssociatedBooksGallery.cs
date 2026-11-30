@@ -50,6 +50,8 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
     private readonly ToolTip _tips = new();
     private bool _arranging;
     private int _bookCount;
+    private readonly ThinScrollBar _shelfBar = new() { Visible = false };
+    private int _shelfColumns = 1;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public int MaximumCardHeight { get; set; }
@@ -59,6 +61,12 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool StudentCatalogMode { get; set; }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string? DashboardHeading { get; set; }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public int DashboardVisibleRows { get; set; } = 1;
 
     public event EventHandler<int>? BookRequested;
     public event EventHandler<int>? BookActionRequested;
@@ -72,7 +80,8 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
         _scroll.Dock = DockStyle.None;
         _scroll.UseSurfaceBackground();
         _scroll.SetContent(_gallery);
-        _section.AddFields(_scroll);
+        _section.AddFields(_scroll, _shelfBar);
+        _shelfBar.ValueChanged += (_, _) => ArrangeCards();
         Controls.Add(_section);
         Resize += (_, _) => ArrangeSection();
         ArrangeSection();
@@ -85,7 +94,8 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
     {
         int pad = Width >= 760 ? 20 : 16;
         int top = _section.ArrangeHeading(Math.Max(1, Width), pad);
-        _scroll.SetBounds(pad, top, Math.Max(1, Width - 2 * pad), Math.Max(1, Height - top - pad));
+        _scroll.SetBounds(pad, top, Math.Max(1, Width - 2 * pad - (DashboardHeading != null ? 12 : 0)), Math.Max(1, Height - top - pad));
+        _shelfBar.SetBounds(Math.Max(pad, Width - pad - 12), top, 12, Math.Max(1, Height - top - pad));
         ArrangeCards();
     }
 
@@ -97,7 +107,7 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
     {
         ClearCards();
         _bookCount = 0;
-        _heading.Text = heading;
+        _heading.Text = DashboardHeading ?? heading;
         if (!string.IsNullOrEmpty(message))
         {
             _gallery.Controls.Add(new Label
@@ -117,7 +127,8 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
         var items = books.ToArray();
         ClearCards();
         _bookCount = items.Length;
-        _heading.Text = $"{(StudentCatalogMode ? "Browse Books" : "Associated Books")}  ({_bookCount})";
+        _shelfBar.SetValue(0);
+        _heading.Text = $"{(DashboardHeading ?? (StudentCatalogMode ? "Browse Books" : "Associated Books"))}  ({_bookCount})";
 
         _gallery.SuspendLayout();
         try
@@ -184,6 +195,25 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
                 int cardHeight = Math.Min(241, PreferredRowHeight - Gap);
                 if (MaximumCardHeight > 0)
                     cardHeight = Math.Min(MaximumCardHeight, cardHeight);
+                bool dashboard = DashboardHeading != null;
+                if (dashboard)
+                {
+                    // Both dashboard shelves use the same column grid, independent of
+                    // collection size. Fill the available width instead of capping tiles.
+                    viewportWidth = Math.Max(1, _scroll.ClientSize.Width);
+                    columns = Math.Max(1, Math.Min(5, viewportWidth / (150 + Gap)));
+                    rows = Math.Max(1, Math.Min(DashboardVisibleRows,
+                        (Math.Max(1, _bookCount) + columns - 1) / columns));
+                    cardWidth = Math.Max(1, viewportWidth / columns - Gap);
+                    // A common height keeps Discover and New Arrivals consistent.
+                    // Zoom preserves the actual cover aspect ratio inside the frame.
+                    int targetHeight = MaximumCardHeight > 0 ? MaximumCardHeight : 220;
+                    cardHeight = Math.Max(TitleHeight + 1, Math.Min(targetHeight,
+                        viewportHeight / rows - Gap));
+                    _shelfColumns = columns * rows;
+                    _shelfBar.SetRange(_bookCount, _shelfColumns);
+                    _shelfBar.Visible = _shelfBar.CanScroll;
+                }
                 int rowHeight = cardHeight + Gap;
                 int frameHeight = cardHeight - TitleHeight;
 
@@ -191,9 +221,12 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
                 try
                 {
                     _gallery.Width = viewportWidth;
+                    int index = 0;
                     foreach (var card in _gallery.Controls.OfType<Panel>())
                     {
+                        if (dashboard) { card.Visible = index >= _shelfBar.Value && index < _shelfBar.Value + _shelfColumns; index++; }
                         card.Size = new Size(cardWidth, cardHeight);
+                        _gallery.SetFlowBreak(card, dashboard && index > _shelfBar.Value && index <= _shelfBar.Value + _shelfColumns && (index - _shelfBar.Value) % columns == 0);
                         var frame = card.Controls.OfType<Panel>().FirstOrDefault(p => Equals(p.Tag, "cover-frame"));
                         if (frame != null)
                         {
@@ -210,6 +243,8 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
                         }
                     }
 
+                    if (dashboard && _bookCount > 0)
+                        _heading.Text = $"{DashboardHeading}  ({_shelfBar.Value + 1}–{Math.Min(_shelfBar.Value + _shelfColumns, _bookCount)} of {_bookCount})";
                     _gallery.Height = _bookCount == 0
                         ? Math.Min(64, Math.Max(1, viewportHeight - 4))
                         : rows * rowHeight;
@@ -435,7 +470,7 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
         return book.LendableCopies > 0 ? Theme.Colors.PillGoodText : Theme.Colors.Danger;
     }
 
-    private void ScrollByWheel(int delta) => _scroll.ScrollByPixels(delta > 0 ? -244 : 244);
+    private void ScrollByWheel(int delta) { if (DashboardHeading != null) _shelfBar.ScrollBy(delta > 0 ? -_shelfColumns : _shelfColumns); else _scroll.ScrollByPixels(delta > 0 ? -244 : 244); }
 
     private void RefreshAppearance()
     {
@@ -446,6 +481,7 @@ public sealed class AssociatedBooksGallery : ThemedUserControl
         _heading.Font = Theme.BodyStrong;
         _gallery.BackColor = c.Surface;
         _scroll.BackColor = c.Surface;
+        _shelfBar.BackColor = c.Surface; _shelfBar.Invalidate();
 
         foreach (Control child in _gallery.Controls)
         {

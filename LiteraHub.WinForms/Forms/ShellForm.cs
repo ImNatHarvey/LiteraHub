@@ -361,6 +361,7 @@ public sealed class ShellForm : Form
     private void Logout()
     {
         if (_currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true }) return;
+        if (!ThemedMessageDialog.Confirm(this, "Sign Out", "Sign out of your staff account?", false, "Sign Out")) return;
         _auth.Logout();
         LoggedOut = true;
         Close();
@@ -387,6 +388,10 @@ public sealed class ShellForm : Form
                 _nav.SetUser(account?.Username ?? "", account?.RoleName ?? "");
             };
             next = profilePage;
+        }
+        else if (key == "home")
+        {
+            next = new DashboardPage(_books, _students, _circulation, _permissions, ShowPage);
         }
         else if (key == "configuration" && _configuration is not null)
         {

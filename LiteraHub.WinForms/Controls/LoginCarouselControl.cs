@@ -234,16 +234,24 @@ public sealed class LoginCarouselControl : Control
         using (var glow = new LinearGradientBrush(ClientRectangle, c.AccentSoft, c.SurfaceAlt, 90f))
             g.FillRectangle(glow, ClientRectangle);
 
-        // Restrained sizing: artwork occupies the upper 70% without pressing
-        // against the captions or the edges. Caption and dots have their own
-        // bottom safe area, including 28px below the indicators.
-        const int sidePadding = 38;
-        int artworkTop = 36;
-        int artworkBottom = Math.Max(artworkTop + 120, Height - 160);
-        var imageArea = new Rectangle(
-            sidePadding, artworkTop,
-            Math.Max(1, Width - sidePadding * 2),
-            Math.Max(1, artworkBottom - artworkTop));
+        // Reserve separate artwork, heading, description and indicator regions.
+        // The dashboard uses a much shorter viewport than the login screen.
+        bool compact = Height < 360;
+        int sidePadding = compact ? 20 : 38;
+        int artworkTop = compact ? 12 : 36;
+        int dotY = Height - 30;
+        using var headline = new Font("Segoe UI", compact ? (Width < 430 ? 13f : 15f) : (Width < 430 ? 17f : 20f), FontStyle.Bold);
+        int textWidth = Math.Max(1, Width - sidePadding * 2);
+        int titleHeight = Math.Max(compact ? 26 : 40, headline.Height + 4);
+        int descriptionHeight = Math.Max(Theme.Body.Height + 2,
+            TextRenderer.MeasureText(g, _descriptions[_active], Theme.Body,
+                new Size(textWidth, 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height);
+        descriptionHeight = Math.Min(descriptionHeight, Math.Max(Theme.Body.Height + 2, Height / 4));
+        int descriptionY = dotY - 12 - descriptionHeight;
+        int titleY = descriptionY - 4 - titleHeight;
+        int artworkBottom = titleY - (compact ? 6 : 12);
+        var imageArea = new Rectangle(sidePadding, artworkTop, textWidth,
+            Math.Max(0, artworkBottom - artworkTop));
         DrawSlideImage(g, _tinted[_previous], imageArea, 1f - _progress);
         DrawSlideImage(g, _tinted[_active], imageArea, _progress);
         if (_tinted[_active] is null)
@@ -258,16 +266,13 @@ public sealed class LoginCarouselControl : Control
             }
         }
 
-        int titleY = Height - 133;
-        using var headline = new Font("Segoe UI", Width < 430 ? 17f : 20f, FontStyle.Bold);
         TextRenderer.DrawText(g, _headings[_active], headline,
-            new Rectangle(28, titleY, Width - 56, 40), c.Text,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            new Rectangle(sidePadding, titleY, textWidth, titleHeight), c.Text,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         TextRenderer.DrawText(g, _descriptions[_active], Theme.Body,
-            new Rectangle(34, titleY + 41, Width - 68, 40), c.TextMuted,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak);
+            new Rectangle(sidePadding, descriptionY, textWidth, descriptionHeight), c.TextMuted,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-        int dotY = Height - 30;
         for (int i = 0; i < SlideCount; i++)
         {
             using var dot = new SolidBrush(i == _active ? c.Accent : c.Border);

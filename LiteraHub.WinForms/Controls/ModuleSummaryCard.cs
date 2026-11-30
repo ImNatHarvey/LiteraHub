@@ -63,6 +63,17 @@ public sealed class ModuleSummaryCard : ThemedUserControl
         ApplyTheme();
     }
 
+    public void SetDisplay(string value)
+    {
+        _ready = true;
+        _display = value;
+        _value.Text = value;
+        AccessibleDescription = value;
+        Cursor = _action is null ? Cursors.Default : Cursors.Hand;
+        TabStop = _action is not null;
+        ApplyTheme();
+    }
+
     public void SetSelected(bool selected)
     {
         _selected = selected;

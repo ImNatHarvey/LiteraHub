@@ -77,6 +77,7 @@ public sealed class StudentShellForm : Form
                 var profilePage = new ProfilePage(_profile, studentMode: true);
                 profilePage.UsernameChanged += (_, _) => _nav.SetUser(_session.Current?.Username ?? "", "Student"); next = profilePage;
             }
+            else if (key == "home") next = new DashboardPage(info, _portal, _circulation, NavigateAsync);
             else { next = new StudentPortalPage(key, info, _portal, _circulation, async target => await NavigateAsync(target)); }
             if (_page is not null) { _host.Controls.Remove(_page); _page.Dispose(); }
             _page = next; next.Dock = DockStyle.Fill; _host.Controls.Add(next); _key = key; _nav.SelectItem(key); _nav.SetUser(info.Username, "Student");
