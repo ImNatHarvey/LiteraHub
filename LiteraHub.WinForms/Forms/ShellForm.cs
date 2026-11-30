@@ -98,9 +98,11 @@ public sealed class ShellForm : Form
     private readonly TableLayoutPanel _topBar = new()
     {
         Dock = DockStyle.Fill,
-        ColumnCount = 2,
+        ColumnCount = 3,
         RowCount = 1
     };
+
+    private readonly ShellAccountControls _accountControls;
 
     private readonly ThemedWindowControls _windowControls = new()
     {
@@ -254,7 +256,14 @@ public sealed class ShellForm : Form
         _nav.LogoutRequested += (_, _) => Logout();
 
         // No page title: right side has reusable themed caption buttons.
-        _topBar.Controls.Add(_windowControls, 1, 0);
+        _nav.HideAccountFooter();
+        _accountControls = new ShellAccountControls(
+            () => (_session.Current?.Username ?? "", _session.Current?.RoleName ?? ""),
+            () => ShowPage("profile"), Logout, LoadHeaderAlertsAsync);
+        _accountControls.Anchor = AnchorStyles.Right;
+        _topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _topBar.Controls.Add(_accountControls, 1, 0);
+        _topBar.Controls.Add(_windowControls, 2, 0);
         _windowControls.Bind(this);
         _windowControls.MaximizeRequested += (_, _) => ToggleFullscreen();
 
@@ -278,6 +287,7 @@ public sealed class ShellForm : Form
         Theme.Changed += OnThemeChanged;
         FormClosing += (_, e) => { if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true }) e.Cancel = true; };
 
+        ApplyTheme();
         ResumeLayout(performLayout: true);
     }
 
@@ -291,6 +301,7 @@ public sealed class ShellForm : Form
 
         if (_pages.Count > 0)
             ShowPage(_pages[0].Key);
+        _accountControls.Start();
     }
 
     // Fullscreen uses actual monitor bounds, including the taskbar area,
@@ -363,10 +374,33 @@ public sealed class ShellForm : Form
         finally { _root.ResumeLayout(true); }
     }
 
+    private async Task<HeaderNoticeSnapshot> LoadHeaderAlertsAsync()
+    {
+        var actor = _session.Current;
+        if (actor is null) return new(0, Array.Empty<HeaderNotice>());
+        var items = new List<HeaderNotice>(); int count = 0;
+        void Add(string label, int n, string key) { if (n <= 0) return; count += n; items.Add(new($"{label} ({n})", () => ShowPage(key))); }
+        if (_permissions.Can(RolePermission.BorrowReturnView) && _circulation is not null)
+        {
+            var loans = await _circulation.SearchAsync(new LoanQuery(PageSize: 1));
+            Add("Overdue Loans", loans.Summary.Overdue, "borrow");
+            Add("Due Today", loans.Summary.DueToday, "borrow");
+            if (_circulation is CirculationRepository actual)
+            {
+                int pending = 0, renewals = 0;
+                for (int page = 1; ; page++) { var rows = await actual.GetRequestsAsync(page, 100); pending += rows.Count(x => x.Status == "Pending"); if (rows.Count < 100) break; }
+                for (int page = 1; ; page++) { var rows = await actual.GetRenewalsAsync(page, 100); renewals += rows.Count(x => x.Status == "Pending"); if (rows.Count < 100) break; }
+                Add("Pending Requests", pending, "borrow"); Add("Pending Renewals", renewals, "borrow");
+            }
+        }
+        if (_permissions.Can(RolePermission.BooksView)) Add("Low Stock Titles", (await _books.GetAllAsync()).Count(x => x.LendableCopies <= 2), "books");
+        return _session.Current == actor && !IsDisposed ? new(count, items) : new(0, Array.Empty<HeaderNotice>());
+    }
+
     private void Logout()
     {
         if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true }) return;
-        if (!ThemedMessageDialog.Confirm(this, "Sign Out", "Sign out of your staff account?", false, "Sign Out")) return;
+        if (!ThemedMessageDialog.Confirm(this, "Log out", "Log out of your staff account?", false, "Log out")) return;
         _auth.Logout();
         LoggedOut = true;
         Close();

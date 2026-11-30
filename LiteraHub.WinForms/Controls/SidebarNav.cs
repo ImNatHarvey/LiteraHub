@@ -44,6 +44,7 @@ public sealed class SidebarNav : ThemedUserControl
 
     private string? _selectedKey;
     private bool _compact;
+    private bool _hideIdentity;
 
     public event EventHandler<string>? ItemSelected;
 
@@ -102,6 +103,18 @@ public sealed class SidebarNav : ThemedUserControl
             _compact = value;
             ApplyCompact();
         }
+    }
+
+    // Hide only the identity text; preserve profile and logout navigation.
+    public void HideAccountFooter()
+    {
+        _hideIdentity = true;
+        _user.Visible = false;
+        foreach (var (item, button) in _buttons)
+            if (item.Key == "profile") button.Visible = true;
+        _footer.Visible = true;
+        _root.RowStyles[2].SizeType = SizeType.AutoSize;
+        ApplyCompact();
     }
 
     public void SetUser(string username, string role)
@@ -178,7 +191,9 @@ public sealed class SidebarNav : ThemedUserControl
         _logout.TextAlign = ContentAlignment.MiddleLeft;
         _logout.Padding = _compact ? Padding.Empty : new Padding(6, 0, 0, 0);
         _tip.SetToolTip(_logout, _compact ? "Log out" : "");
-        _user.Visible = !_compact;
+        _user.Visible = !_compact && !_hideIdentity;
+        foreach (var (item, button) in _buttons)
+            if (item.Key == "profile") button.Visible = true;
     }
 
     protected override void ApplyTheme()
