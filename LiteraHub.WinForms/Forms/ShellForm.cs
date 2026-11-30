@@ -58,6 +58,7 @@ public sealed class ShellForm : Form
     };
 
     private readonly LibraryConfigurationRepository? _configuration;
+    private readonly ReportRepository? _reports;
     private readonly ISessionContext _session;
     private readonly IPermissionService _permissions;
     private readonly IAuthService _auth;
@@ -149,11 +150,12 @@ public sealed class ShellForm : Form
         IAuthorCreationService authors,
         IBookMetadataService metadata,
         IStudentService students,
-        IStaffUserService staffUsers, IRoleService roles, IProfileService profile, StudentAccountRepository? studentAccounts = null, ICirculationRepository? circulation = null, CopyInventoryRepository? copyInventory = null, LibraryConfigurationRepository? configuration = null)
+        IStaffUserService staffUsers, IRoleService roles, IProfileService profile, StudentAccountRepository? studentAccounts = null, ICirculationRepository? circulation = null, CopyInventoryRepository? copyInventory = null, LibraryConfigurationRepository? configuration = null, ReportRepository? reports = null)
     {
         if (session.Current is not { } actor || actor.StudentId.HasValue || !StudentAccountPolicy.IsValidIdentity(actor.RoleName, actor.StudentId) || StudentAccountPolicy.IsStudentRole(actor.RoleName))
             throw new UnauthorizedAccessException("Staff session required.");
         _configuration = configuration;
+        _reports = reports;
         _studentAccounts = studentAccounts;
         _circulation = circulation;
         _copyInventory = copyInventory;
@@ -271,7 +273,7 @@ public sealed class ShellForm : Form
         Controls.Add(_root);
 
         Theme.Changed += OnThemeChanged;
-        FormClosing += (_, e) => { if (_currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true }) e.Cancel = true; };
+        FormClosing += (_, e) => { if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true }) e.Cancel = true; };
 
         ResumeLayout(performLayout: true);
     }
@@ -360,7 +362,7 @@ public sealed class ShellForm : Form
 
     private void Logout()
     {
-        if (_currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true }) return;
+        if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true }) return;
         if (!ThemedMessageDialog.Confirm(this, "Sign Out", "Sign out of your staff account?", false, "Sign Out")) return;
         _auth.Logout();
         LoggedOut = true;
@@ -369,7 +371,7 @@ public sealed class ShellForm : Form
 
     private void ShowPage(string key)
     {
-        if (_currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true })
+        if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true })
         { if (_selectedPageKey is not null) _nav.SelectItem(_selectedPageKey); return; }
         var page = _pages.FirstOrDefault(
             p => p.Key == key);
@@ -392,6 +394,10 @@ public sealed class ShellForm : Form
         else if (key == "home")
         {
             next = new DashboardPage(_books, _students, _circulation, _permissions, ShowPage);
+        }
+        else if (key == "reports" && _reports is not null)
+        {
+            next = new ReportsPage(_reports, _permissions);
         }
         else if (key == "configuration" && _configuration is not null)
         {

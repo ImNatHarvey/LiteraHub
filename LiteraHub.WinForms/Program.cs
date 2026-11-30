@@ -109,6 +109,7 @@ internal static class Program
 
         var copyInventory = new CopyInventoryRepository(connectionFactory, session);
         var configuration = new LibraryConfigurationRepository(connectionFactory, session);
+        var reports = new ReportRepository(connectionFactory, session);
 
         RunSessions(
             new RecoveryService(new RecoveryRepository(connectionFactory), hasher),
@@ -120,7 +121,7 @@ internal static class Program
             authors,
             metadata,
             students,
-            staffUsers, roles, profile, studentAccounts, studentPortal, circulationMaintenance, copyInventory, configuration);
+            staffUsers, roles, profile, studentAccounts, studentPortal, circulationMaintenance, copyInventory, configuration, reports);
     }
 
     // Bootstrap runs on a worker. The credential dialog requires an STA thread for Clipboard.
@@ -152,7 +153,7 @@ internal static class Program
         IBookMetadataService metadata,
         IStudentService students,
         IStaffUserService staffUsers, IRoleService roles, IProfileService profile, StudentAccountRepository studentAccounts, StudentPortalRepository studentPortal,
-        CirculationRepository circulationMaintenance, CopyInventoryRepository copyInventory, LibraryConfigurationRepository configuration)
+        CirculationRepository circulationMaintenance, CopyInventoryRepository copyInventory, LibraryConfigurationRepository configuration, ReportRepository reports)
     {
         while (true)
         {
@@ -193,7 +194,7 @@ internal static class Program
                 authors,
                 metadata,
                 students,
-                staffUsers, roles, profile, studentAccounts, circulationMaintenance, copyInventory, configuration);
+                staffUsers, roles, profile, studentAccounts, circulationMaintenance, copyInventory, configuration, reports);
 
             using (var maintenance = permissions.Can(RolePermission.BorrowReturnManageRequests)
                 ? new CirculationMaintenanceHost(shell, circulationMaintenance) : null)

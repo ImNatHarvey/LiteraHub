@@ -134,13 +134,24 @@ public sealed class CatalogEmptyState : ThemedUserControl
         if (_card.ClientSize.Width < 1 || _card.ClientSize.Height < 1) return;
         int width = _card.ClientSize.Width;
         int height = _card.ClientSize.Height;
-        int top = Math.Max(6, (height - (_showAction ? 202 : 152)) / 2);
-        // Keep opaque child labels inside the painted card outline.
-        // A full-width label obscures the left/right border in WinForms.
-        _glyph.SetBounds(16, top, Math.Max(0, width - 32), 48);
-        _title.SetBounds(12, top + 54, Math.Max(0, width - 24), 30);
-        _description.SetBounds(16, top + 90, Math.Max(0, width - 32), 44);
-        _action.SetBounds(Math.Max(0, (width - 156) / 2), top + 148, 156, 40);
+        // Center the complete content block, reducing only gaps and glyph height in compact cards.
+        int buttonHeight = 40;
+        int inner = Math.Max(0, height - 24);
+        int glyphHeight = Math.Clamp(inner - (_showAction ? 118 : 74), 12, 48);
+        int titleHeight = 30;
+        int descriptionHeight = 44;
+        int count = _showAction ? 3 : 2;
+        int gap = Math.Clamp((inner - glyphHeight - titleHeight - descriptionHeight - (_showAction ? buttonHeight : 0)) / count, 0, 8);
+        int block = glyphHeight + titleHeight + descriptionHeight + (_showAction ? buttonHeight : 0) + gap * count;
+        int top = Math.Max(0, (height - block) / 2);
+        _glyph.SetBounds(16, top, Math.Max(0, width - 32), glyphHeight);
+        top += glyphHeight + gap;
+        _title.SetBounds(12, top, Math.Max(0, width - 24), titleHeight);
+        top += titleHeight + gap;
+        _description.SetBounds(16, top, Math.Max(0, width - 32), descriptionHeight);
+        top += descriptionHeight + gap;
+        int buttonWidth = Math.Min(156, Math.Max(0, width - 24));
+        _action.SetBounds((width - buttonWidth) / 2, top, buttonWidth, buttonHeight);
         _card.Invalidate();
     }
 

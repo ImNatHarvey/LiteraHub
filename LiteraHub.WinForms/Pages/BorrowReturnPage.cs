@@ -20,6 +20,9 @@ public sealed class BorrowReturnPage : ThemedUserControl
     private readonly IBookService _books;
     private readonly TableLayoutPanel _list = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(16) };
     private readonly ModuleSummaryCardStrip _summary = new();
+    private readonly Panel _results = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly CatalogEmptyState _empty = new();
+    private bool _failed;
     private readonly ThemedDataGridView _grid = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly ThemedSearchBox _search = new() { Dock = DockStyle.Fill, Placeholder = "Search loan ID, copy ID, student, title, ISBN or date..." };
     private readonly ThemedStudentsFilterSort _filter = new(false, true);
@@ -62,7 +65,8 @@ public sealed class BorrowReturnPage : ThemedUserControl
         if (_issue is CenteredIconButton issueIcon) { issueIcon.TextOnly = false; issueIcon.IconChar = IconChar.Book; issueIcon.IconSize = 16; }
         _issue.AccessibleName = "Borrow Book"; _issue.Dock = DockStyle.Fill; _issue.Margin = new Padding(0, 4, 0, 4);
         _search.Margin = new Padding(0, 4, 8, 4);
-        _list.Controls.Add(toolbar, 0, 2); _list.Controls.Add(_status, 0, 3); _list.Controls.Add(_grid, 0, 4);
+        _list.Controls.Add(toolbar, 0, 2); _list.Controls.Add(_status, 0, 3); _results.Controls.Add(_grid); _results.Controls.Add(_empty); _empty.Visible = false; _list.Controls.Add(_results, 0, 4);
+        _empty.ActionRequested += async (_, _) => { if (_busy) return; if (_failed) await ReloadAsync(); else if (!string.IsNullOrWhiteSpace(_search.Text)) _search.Text = ""; else _filter.ClearFilters(); };
         var paging = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
         paging.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         paging.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
@@ -149,7 +153,7 @@ public sealed class BorrowReturnPage : ThemedUserControl
     {
         if (IsDisposed || _details is not null) return;
         if (_busy) { _reloadPending = true; return; }
-        _busy = true; UpdateActions(); _summary.SetLoading(); _status.Text = "Loading transactions…";
+        _busy = true; _failed = false; _empty.Visible = false; UpdateActions(); _summary.SetLoading(); _status.Text = "Loading transactions…";
         try
         {
             var result = await _service.SearchAsync(new LoanQuery(_search.Text, Status, Page: _page, PageSize: PageSize, Sort: (LoanSort)_sortIndex));
@@ -159,11 +163,12 @@ public sealed class BorrowReturnPage : ThemedUserControl
             _summary.SetSelected(_filter.StatusIndex is 2 or 3 ? _filter.StatusIndex - 1 : -1);
             _count.Text = _total == 0 ? "Showing 0–0 of 0" : $"Showing {(_page - 1) * PageSize + 1}–{Math.Min(_page * PageSize, _total)} of {_total}";
             _pageLabel.Text = $"{_page} / {Math.Max(1, (int)Math.Ceiling((double)_total / PageSize))}";
-            _status.Text = $"{_total} transactions match.";
+            _status.Text = _total == 0 ? "No matching records." : $"{_total} transactions match.";
+            if (_total == 0) { _empty.Configure(!string.IsNullOrWhiteSpace(_search.Text) ? CatalogEmptyKind.NoSearchResults : Status is not null ? CatalogEmptyKind.NoFilterResults : CatalogEmptyKind.NoRecords, false, "transaction", "transactions", "loan ID, copy ID, student, title, ISBN or date"); _empty.Visible = true; _empty.BringToFront(); }
             var chips = new List<(string Text, Action Remove)>(); if (Status is not null) chips.Add(("Status: " + _filter.StatusOptions[_filter.StatusIndex], _filter.ClearFilters));
             CatalogToolbarChrome.ShowChips(_list, _chips, chips, _filter.ClearFilters);
         }
-        catch (Exception ex) { if (!IsDisposed) { _grid.DataSource = null; _total = 0; _summary.SetUnavailable(); _status.Text = "Unable to load transactions. Reopen this page to retry."; _count.Text = "Showing 0–0 of 0"; _pageLabel.Text = "1 / 1"; } System.Diagnostics.Debug.WriteLine(ex); }
+        catch (Exception ex) { if (!IsDisposed) { _grid.DataSource = null; _total = 0; _summary.SetUnavailable(); _status.Text = "Unable to load transactions."; _failed = true; _empty.Configure(CatalogEmptyKind.LoadFailed, false, "transaction", "transactions"); _empty.Visible = true; _empty.BringToFront(); _count.Text = "Showing 0–0 of 0"; _pageLabel.Text = "1 / 1"; } System.Diagnostics.Debug.WriteLine(ex); }
         finally { _busy = false; if (!IsDisposed) { UpdateActions(); if (_reloadPending) { _reloadPending = false; _debounce.Start(); } } }
     }
     private void UpdateActions()

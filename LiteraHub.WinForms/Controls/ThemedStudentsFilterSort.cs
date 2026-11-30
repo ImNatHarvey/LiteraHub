@@ -17,6 +17,14 @@ public sealed class ThemedStudentsFilterSort : IconButton
     private readonly bool _loanMode;
     private readonly bool _copyMode;
     private string[]? _customStatuses;
+    private string[]? _reportGroups;
+    internal int ReportGroupIndex => GenderIndex;
+    internal void ConfigureReportFilters(IEnumerable<string> groups)
+    {
+        ConfigureStatuses(new[] { "All", "Include archived" });
+        _reportGroups = groups.ToArray();
+    }
+    internal void ClearReportGroup() => ClearGender();
     public string[] StatusOptions => _customStatuses ?? (_copyMode ? new[] { "All", "Available", "Borrowed", "Reserved", "Unavailable", "Maintenance", "Retired" } : _loanMode ? new[] { "All", "Borrowed", "Due Today", "Overdue", "Returned" } : _accountMode
         ? new[] { "All", "Active", "Pending", "No Account", "Disabled", "Rejected" }
         : new[] { "All", "Active", "Archived" });
@@ -99,7 +107,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
         FlatAppearance.MouseDownBackColor = c.AccentSoft;
         Text = "";
         IconColor = c.Accent;
-        AccessibleName = _customStatuses is not null ? "Filter circulation records" : _copyMode ? "Filter copies" : _loanMode ? "Filter loans" : _accountMode ? "Filter student accounts" : "Filter students";
+        AccessibleName = _reportGroups is not null ? "Filter reports" : _customStatuses is not null ? "Filter circulation records" : _copyMode ? "Filter copies" : _loanMode ? "Filter loans" : _accountMode ? "Filter student accounts" : "Filter students";
         Invalidate();
     }
 
@@ -274,13 +282,13 @@ public sealed class ThemedStudentsFilterSort : IconButton
             sub.Activate();
         }
 
-        Heading(_customStatuses is not null ? "STATUS" : _copyMode ? "COPY STATUS" : _loanMode ? "LOAN STATUS" : _accountMode ? "ACCOUNT STATUS" : "RECORD STATUS");
+        Heading(_reportGroups is not null ? "RECORD SCOPE" : _customStatuses is not null ? "STATUS" : _copyMode ? "COPY STATUS" : _loanMode ? "LOAN STATUS" : _accountMode ? "ACCOUNT STATUS" : "RECORD STATUS");
         string[] statuses = StatusOptions;
         string[] statusIcons = _copyMode ? new[] { "all", "active", "loan", "clock", "inactive", "clock", "inactive" } : _loanMode ? new[] { "all", "loan", "clock", "overdue", "active" } : _accountMode ? new[] { "all", "active", "clock", "all", "inactive", "rejected" } : new[] { "all", "active", "inactive" };
         for (int i = 0; i < statuses.Length; i++)
         {
             int index = i;
-            Option(statuses[i], _customStatuses is null ? statusIcons[i] : statuses[i] switch
+            Option(_reportGroups is not null && i == 0 ? "Active only" : statuses[i], _customStatuses is null ? statusIcons[i] : statuses[i] switch
             {
                 "All" => "all",
                 "Pending" or "Outstanding" or "Due Today" or "Unread" => "clock",
@@ -310,6 +318,22 @@ public sealed class ThemedStudentsFilterSort : IconButton
                     OpenSubmenu(anchor, "GENDER", choices);
                 });
 
+        }
+
+        if (_reportGroups is { Length: > 0 } groups)
+        {
+            Heading("REPORT GROUP");
+            Option(GenderIndex == 0 ? "All groups" : groups[GenderIndex - 1], "submenu", GenderIndex != 0, () => { },
+                child: true, openChild: anchor =>
+                {
+                    var choices = new List<(string, string, bool, Action)> { ("All groups", "all", GenderIndex == 0, () => GenderIndex = 0) };
+                    for (int i = 0; i < groups.Length; i++)
+                    {
+                        int index = i + 1;
+                        choices.Add((groups[i], "category", GenderIndex == index, () => GenderIndex = index));
+                    }
+                    OpenSubmenu(anchor, "REPORT GROUP", choices);
+                });
         }
 
         Heading("OPTIONS");
