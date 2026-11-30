@@ -213,7 +213,7 @@ public sealed class BooksPage : ThemedUserControl
         ICategoryService categories,
         IAuthorCreationService authors,
         IBookMetadataService metadata,
-        IPermissionService permissions, CopyInventoryRepository? copyInventory = null)
+        IPermissionService permissions, CopyInventoryRepository? copyInventory = null, bool initialLowStock = false)
     {
         _copyInventory = copyInventory;
         _books = books ??
@@ -341,6 +341,7 @@ public sealed class BooksPage : ThemedUserControl
 
         Resize += (_, _) => UpdateResponsiveLayout();
         InitializeUnifiedFilters();
+        if (initialLowStock) { _filter.SetStatusIndex(1); _filter.SetAvailabilityIndex(3); }
         UpdateResponsiveLayout();
     }
 
@@ -1003,6 +1004,7 @@ public sealed class BooksPage : ThemedUserControl
         {
             1 => filtered.Where(b => b.LendableCopies > 0).ToList(),
             2 => filtered.Where(b => b.LendableCopies == 0).ToList(),
+            3 => filtered.Where(b => b.IsActive && b.LendableCopies <= 2).ToList(),
             _ => filtered
         };
 
@@ -1195,7 +1197,7 @@ public sealed class BooksPage : ThemedUserControl
         if (_filter.ConditionIndex != 0)
             chips.Add(("Condition: " + _filter.GetConditionName(), _filter.ClearCondition));
         if (_filter.AvailabilityIndex != 0)
-            chips.Add((_filter.AvailabilityIndex == 1 ? "Available" : "Unavailable", _filter.ClearAvailability));
+            chips.Add((_filter.AvailabilityIndex switch { 1 => "Available", 2 => "Unavailable", _ => "Low Stock (2 or Fewer)" }, _filter.ClearAvailability));
         foreach (var name in _filter.SelectedCategories.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
         {
             string selected = name;

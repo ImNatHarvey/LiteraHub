@@ -45,8 +45,11 @@ public sealed class BorrowReturnPage : ThemedUserControl
     private int PageSize => new[] { 10, 25, 50, 100 }[_size.SelectedIndex];
     private LoanStatus? Status => _filter.StatusIndex == 0 ? null : (LoanStatus)(_filter.StatusIndex - 1);
 
-    public BorrowReturnPage(ICirculationRepository repository, IPermissionService permissions, IStudentService students, IBookService books)
+    private readonly string? _initialAlert;
+
+    public BorrowReturnPage(ICirculationRepository repository, IPermissionService permissions, IStudentService students, IBookService books, string? initialAlert = null)
     {
+        _initialAlert = initialAlert;
         _repository = repository; _service = new(repository, permissions); _permissions = permissions; _students = students; _books = books;
         _list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         foreach (int h in new[] { 50, ModuleSummaryCardStrip.PreferredRowHeight, 56, 36, 0, 60 })
@@ -111,7 +114,19 @@ public sealed class BorrowReturnPage : ThemedUserControl
         _debounce.Tick += async (_, _) => { _debounce.Stop(); await ReloadAsync(); };
         _tips.SetToolTip(_filter, "Filter"); ApplyTheme();
     }
-    protected override async void OnLoad(EventArgs e) { base.OnLoad(e); await ReloadAsync(); }
+    protected override async void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        if (_initialAlert is "pending-requests" or "pending-renewals")
+        {
+            OpenManagement(_initialAlert);
+            if (_details is not null) return;
+        }
+        if (_initialAlert == "due-today") _filter.SetStatusIndex(2);
+        else if (_initialAlert == "overdue") _filter.SetStatusIndex(3);
+        _debounce.Stop();
+        await ReloadAsync();
+    }
     private static Button ButtonOf(string text, int width) => new CenteredIconButton { TextOnly = true, Text = text, Width = width, Height = 32, Margin = new Padding(0, 4, 4, 4), Cursor = Cursors.Hand };
     private void AddColumn(string property, string title, float weight, int min, string? format = null)
     {
@@ -175,12 +190,12 @@ public sealed class BorrowReturnPage : ThemedUserControl
     {
         _issue.Visible = _permissions.Can(RolePermission.BorrowReturnBorrow); _issue.Enabled = !_busy; _manage.Enabled = !_busy; _prev.Enabled = !_busy && _page > 1; _next.Enabled = !_busy && (long)_page * PageSize < _total; _grid.Enabled = !_busy;
     }
-    private void OpenManagement()
+    private void OpenManagement(string? initialAlert = null)
     {
         if (_busy || _details is not null || !_permissions.Can(RolePermission.BorrowReturnView) ||
             _repository is not IBookRequestRepository requests || _repository is not IRenewalRepository renewals || _repository is not IFineRepository fines) return;
         ClearHover(); _debounce.Stop();
-        var page = new StaffCirculationPage(requests, renewals, fines, _permissions);
+        var page = new StaffCirculationPage(requests, renewals, fines, _permissions, initialAlert);
         _details = page; page.Dock = DockStyle.Fill; Controls.Add(page); page.BringToFront(); _list.Visible = false;
         page.BackRequested += async (_, _) => { if (!page.IsBusy && !IsDisposed) await CloseEditorAsync(); };
     }

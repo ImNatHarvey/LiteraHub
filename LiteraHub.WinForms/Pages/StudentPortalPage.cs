@@ -20,6 +20,7 @@ internal sealed class StudentPortalPage : ThemedUserControl
     private sealed record Row(int Id, string Title, string Reference, string Status, DateTime Date, object Source);
 
     private readonly string _area;
+    private int? _notificationRecordId;
     private readonly StudentPortalInfo _info;
     private readonly StudentPortalRepository _portal;
     private readonly CirculationRepository _circulation;
@@ -87,9 +88,10 @@ internal sealed class StudentPortalPage : ThemedUserControl
         _ => new[] { "All", "Unread", "Read" }
     };
 
-    public StudentPortalPage(string area, StudentPortalInfo info, StudentPortalRepository portal, CirculationRepository circulation, Func<string, Task> navigate)
+    public StudentPortalPage(string area, StudentPortalInfo info, StudentPortalRepository portal, CirculationRepository circulation, Func<string, Task> navigate, int? notificationRecordId = null)
     {
         _area = area;
+        _notificationRecordId = notificationRecordId;
         _info = info;
         _portal = portal;
         _circulation = circulation;
@@ -162,7 +164,7 @@ internal sealed class StudentPortalPage : ThemedUserControl
         {
             if (!_loaded) await ReloadAsync();
             else if (_search.Text.Length > 0) _search.Text = string.Empty;
-            else _filter.ClearFilters();
+            else ClearAllRecordFilters();
         };
 
         _grid.CellPainting += PaintGridCell;
@@ -395,6 +397,18 @@ internal sealed class StudentPortalPage : ThemedUserControl
         }
     }
 
+    private void ClearNotificationRecordFilter()
+    {
+        _notificationRecordId = null;
+        Changed();
+    }
+
+    private void ClearAllRecordFilters()
+    {
+        _notificationRecordId = null;
+        _filter.ClearFilters();
+    }
+
     private void Changed()
     {
         _page = 1;
@@ -407,7 +421,7 @@ internal sealed class StudentPortalPage : ThemedUserControl
 
         string query = _search.Text.Trim();
         string status = Statuses[_filter.StatusIndex];
-        var filtered = _rows.Where(row => (status == "All" || row.Status == status) && Matches(row, query)).ToList();
+        var filtered = _rows.Where(row => (!_notificationRecordId.HasValue || row.Id == _notificationRecordId.Value) && (status == "All" || row.Status == status) && Matches(row, query)).ToList();
         var sorted = (_sortIndex switch
         {
             1 => filtered.OrderBy(x => x.Date).ThenBy(x => x.Id),
@@ -439,7 +453,8 @@ internal sealed class StudentPortalPage : ThemedUserControl
 
         var chips = new List<(string Text, Action Remove)>();
         if (status != "All") chips.Add(("Status: " + status, _filter.ClearFilters));
-        CatalogToolbarChrome.ShowChips(_list, _chips, chips, _filter.ClearFilters);
+        if (_notificationRecordId is int id) chips.Add(($"Notification record: #{id}", ClearNotificationRecordFilter));
+        CatalogToolbarChrome.ShowChips(_list, _chips, chips, ClearAllRecordFilters);
 
         _empty.Visible = total == 0;
         if (total == 0)

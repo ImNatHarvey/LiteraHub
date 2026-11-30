@@ -379,21 +379,21 @@ public sealed class ShellForm : Form
         var actor = _session.Current;
         if (actor is null) return new(0, Array.Empty<HeaderNotice>());
         var items = new List<HeaderNotice>(); int count = 0;
-        void Add(string label, int n, string key) { if (n <= 0) return; count += n; items.Add(new($"{label} ({n})", () => ShowPage(key))); }
+        void Add(string label, int n, string key, string filter) { if (n <= 0) return; count += n; items.Add(new($"{label} ({n})", () => ShowPage(key, filter))); }
         if (_permissions.Can(RolePermission.BorrowReturnView) && _circulation is not null)
         {
             var loans = await _circulation.SearchAsync(new LoanQuery(PageSize: 1));
-            Add("Overdue Loans", loans.Summary.Overdue, "borrow");
-            Add("Due Today", loans.Summary.DueToday, "borrow");
+            Add("Overdue Loans", loans.Summary.Overdue, "borrow", "overdue");
+            Add("Due Today", loans.Summary.DueToday, "borrow", "due-today");
             if (_circulation is CirculationRepository actual)
             {
                 int pending = 0, renewals = 0;
                 for (int page = 1; ; page++) { var rows = await actual.GetRequestsAsync(page, 100); pending += rows.Count(x => x.Status == "Pending"); if (rows.Count < 100) break; }
                 for (int page = 1; ; page++) { var rows = await actual.GetRenewalsAsync(page, 100); renewals += rows.Count(x => x.Status == "Pending"); if (rows.Count < 100) break; }
-                Add("Pending Requests", pending, "borrow"); Add("Pending Renewals", renewals, "borrow");
+                Add("Pending Requests", pending, "borrow", "pending-requests"); Add("Pending Renewals", renewals, "borrow", "pending-renewals");
             }
         }
-        if (_permissions.Can(RolePermission.BooksView)) Add("Low Stock Titles", (await _books.GetAllAsync()).Count(x => x.LendableCopies <= 2), "books");
+        if (_permissions.Can(RolePermission.BooksView)) Add("Low Stock Titles", (await _books.GetAllAsync()).Count(x => x.IsActive && x.LendableCopies <= 2), "books", "low-stock");
         return _session.Current == actor && !IsDisposed ? new(count, items) : new(0, Array.Empty<HeaderNotice>());
     }
 
@@ -406,7 +406,9 @@ public sealed class ShellForm : Form
         Close();
     }
 
-    private void ShowPage(string key)
+    private void ShowPage(string key) => ShowPage(key, null);
+
+    private void ShowPage(string key, string? filter)
     {
         if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true })
         { if (_selectedPageKey is not null) _nav.SelectItem(_selectedPageKey); return; }
@@ -458,12 +460,12 @@ public sealed class ShellForm : Form
                 _categories,
                 _authors,
                 _metadata,
-                _permissions, _copyInventory);
+                _permissions, _copyInventory, initialLowStock: filter == "low-stock");
         }
 
         else if (key == "borrow" && _circulation is not null)
         {
-            next = new BorrowReturnPage(_circulation, _permissions, _students, _books);
+            next = new BorrowReturnPage(_circulation, _permissions, _students, _books, filter);
         }
         else if (key == "students")
         {

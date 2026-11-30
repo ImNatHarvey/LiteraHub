@@ -53,7 +53,7 @@ public sealed class ThemedBooksFilterSort : IconButton
     public void ClearCondition() { ConditionIndex = 0; SelectionChanged?.Invoke(this, EventArgs.Empty); }
     public void SetAvailabilityIndex(int index)
     {
-        if (index is < 0 or > 2) throw new ArgumentOutOfRangeException(nameof(index));
+        if (index is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(index));
         if (AvailabilityIndex == index) return;
         AvailabilityIndex = index;
         SelectionChanged?.Invoke(this, EventArgs.Empty);
@@ -353,11 +353,11 @@ public sealed class ThemedBooksFilterSort : IconButton
 
         Heading("AVAILABILITY");
         Option(AvailabilityIndex == 0 ? "Select Availability" :
-            "Availability: " + (AvailabilityIndex == 1 ? "Available" : "Unavailable"),
+            "Availability: " + (AvailabilityIndex switch { 1 => "Available", 2 => "Unavailable", _ => "Low Stock" }),
             "submenu", AvailabilityIndex > 0, () => { },
             child: true, openChild: anchor =>
             {
-                string[] names = { "All Availability", "Available", "Unavailable" };
+                string[] names = { "All Availability", "Available", "Unavailable", "Low Stock (2 or Fewer)" };
                 var choices = new List<(string, string, bool, Action)>();
                 for (int i = 0; i < names.Length; i++)
                 {

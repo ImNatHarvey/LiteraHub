@@ -87,7 +87,9 @@ public sealed class StudentShellForm : Form
     private void ApplyNavigation() { _nav.Compact = _compact; _root.ColumnStyles[0].Width = Px(_compact ? 64 : 220); _main.RowStyles[0].Height = Px(56); }
     private void RestoreWindow() { var work = Screen.FromControl(this).WorkingArea; WindowState = FormWindowState.Normal; ClientSize = new Size(Math.Min(Px(1280), work.Width), Math.Min(Px(720), work.Height)); CenterToScreen(); ApplyNavigation(); }
     private void ToggleFullscreen() { if (_closing) return; SuspendLayout(); try { _fullscreen = !_fullscreen; if (_fullscreen) { var display = Screen.FromControl(this).Bounds; WindowState = FormWindowState.Normal; Bounds = display; ApplyNavigation(); } else RestoreWindow(); _window.SetMaximizedState(_fullscreen); } finally { ResumeLayout(true); } }
-    private async Task NavigateAsync(string key)
+    private Task NavigateAsync(string key) => NavigateAsync(key, null, null);
+
+    private async Task NavigateAsync(string key, int? recordId, int? notificationId)
     {
         if (_closing || _validating || (_page is ProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true })) { _nav.SelectItem(_key); return; }
         _validating = true;
@@ -97,6 +99,12 @@ public sealed class StudentShellForm : Form
             if (_closing || IsDisposed) return;
             if (_session.Current != before) { _nav.SelectItem(_key); return; }
             if (info is null) { DenySession(); return; }
+            if (notificationId is int noticeId)
+            {
+                try { await _circulation.MarkNotificationReadAsync(noticeId); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+                if (_closing || IsDisposed || _session.Current != before) return;
+            }
             Control next;
             if (key == "profile")
             {
@@ -104,7 +112,7 @@ public sealed class StudentShellForm : Form
                 profilePage.UsernameChanged += (_, _) => _nav.SetUser(_session.Current?.Username ?? "", "Student"); next = profilePage;
             }
             else if (key == "home") next = new DashboardPage(info, _portal, _circulation, NavigateAsync);
-            else { next = new StudentPortalPage(key, info, _portal, _circulation, async target => await NavigateAsync(target)); }
+            else { next = new StudentPortalPage(key, info, _portal, _circulation, async target => await NavigateAsync(target), recordId); }
             _host.SuspendLayout();
             try
             {
@@ -113,6 +121,7 @@ public sealed class StudentShellForm : Form
             }
             finally { _host.ResumeLayout(true); }
             _key = key; _nav.SelectItem(key); _nav.SetUser(info.Username, "Student");
+            if (notificationId.HasValue) _ = _accountControls.RefreshAsync();
         }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); if (!_closing && !IsDisposed) DenySession(); }
         finally { _validating = false; }
@@ -151,9 +160,23 @@ public sealed class StudentShellForm : Form
         if (_closing || IsDisposed || _session.Current != actor) return new(0, Array.Empty<HeaderNotice>());
         var items = rows.Select(x => new HeaderNotice((x.ReadAt.HasValue ? "" : "• ") +
             string.Concat(x.Kind.Select((c, i) => i > 0 && char.IsUpper(c) ? " " + c : c.ToString())),
-            () => _ = NavigateAsync("notices"))).ToArray();
+            () => { if (_session.Current == actor) _ = OpenNotificationAsync(x.Kind, x.EntityId, x.NotificationId); })).ToArray();
         return new(count, items);
     }
+    private Task OpenNotificationAsync(string kind, int entityId, int notificationId)
+    {
+        var target = kind switch
+        {
+            "ReservationApproved" or "ReservationPickedUp" or "RequestCancelled" or "RequestRejected" or "RequestExpired" or "PickupDueSoon" => "requests",
+            "RenewalApproved" or "RenewalRejected" or "RenewalCancelled" => "renewals",
+            "LoanDueSoon" or "LoanOverdue" => "loans",
+            "FineAssessed" => "fines",
+            _ => "notices"
+        };
+        if (entityId <= 0) target = "notices";
+        return NavigateAsync(target, target == "notices" ? notificationId : entityId, notificationId);
+    }
+
     private void EndSession() { _closing = true; _sessionTimer.Stop(); _auth.Logout(); LoggedOut = true; Close(); }
     private void ThemeChanged(object? sender, EventArgs e) { if (!IsDisposed) ApplyTheme(); }
     private void ApplyTheme() { var c = Theme.Colors; BackColor = _root.BackColor = _main.BackColor = _host.BackColor = c.Background; ForeColor = c.Text; _topBar.BackColor = c.SurfaceAlt; _loading.BackColor = c.Background; _loading.ForeColor = c.TextMuted; _window.SetSurfaceColor(c.SurfaceAlt); }

@@ -53,7 +53,7 @@ internal sealed class StaffCirculationPage : ThemedUserControl
     private bool CanManageRequests => _permissions.Can(RolePermission.BorrowReturnManageRequests);
     private bool CanReviewRenewals => _permissions.Can(RolePermission.BorrowReturnReviewRenewals);
 
-    public StaffCirculationPage(IBookRequestRepository requests, IRenewalRepository renewals, IFineRepository fines, IPermissionService permissions)
+    public StaffCirculationPage(IBookRequestRepository requests, IRenewalRepository renewals, IFineRepository fines, IPermissionService permissions, string? initialAlert = null)
     {
         _requests = requests; _renewals = renewals; _fines = fines; _permissions = permissions;
         _header.SubtitleText = "Review requests, reservation pickup, renewals and outstanding fines.";
@@ -95,7 +95,10 @@ internal sealed class StaffCirculationPage : ThemedUserControl
         _grid.MouseLeave += (_, _) => ClearHover(); _grid.Scroll += (_, _) => ClearHover();
         _hover.Tick += (_, _) => { _hover.Stop(); if (_hoverRow < 0 || _hoverRow >= _grid.Rows.Count || _hoverColumn < 0 || _hoverColumn >= _grid.Columns.Count || _grid.Rows[_hoverRow].DataBoundItem is not Row row) return; var p = _grid.PointToClient(Control.MousePosition); var h = _grid.HitTest(p.X, p.Y); if (h.RowIndex != _hoverRow || h.ColumnIndex != _hoverColumn) return; var rect = _grid.GetCellDisplayRectangle(_hoverColumn, _hoverRow, false); _tips.Show(_grid.Columns[_hoverColumn].Name == "Actions" ? "View Details" : row.Status, _grid, rect.Left + rect.Width / 2, rect.Bottom + 3, 2500); };
         _tips.SetToolTip(_reload, "Reload records"); _tips.SetToolTip(_filter, "Filter");
-        ConfigureArea(); ApplyTheme();
+        if (initialAlert == "pending-renewals") _area = Area.Renewals;
+        ConfigureArea();
+        if (initialAlert is "pending-requests" or "pending-renewals") _filter.SetStatusIndex(1);
+        ApplyTheme();
     }
     protected override async void OnLoad(EventArgs e) { base.OnLoad(e); await ReloadAsync(); }
     private string PrimaryStatus => _area == Area.Fines ? "Outstanding" : "Pending";
