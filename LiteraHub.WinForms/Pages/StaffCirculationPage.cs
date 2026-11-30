@@ -62,7 +62,7 @@ internal sealed class StaffCirculationPage : ThemedUserControl
         foreach (int h in new[] { 98, 56, ModuleSummaryCardStrip.PreferredRowHeight, 56, 36, 0, 60 })
             _list.RowStyles.Add(h == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, h));
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
-        for (int i = 0; i < _tabs.Length; i++) { int n = i; _tabs[i].Height = 48; _tabs[i].Margin = new Padding(0, 4, 8, 4); tabs.Controls.Add(_tabs[i]); _tabs[i].Click += async (_, _) => { if (!_busy && _area != (Area)n) { _area = (Area)n; ConfigureArea(); await ReloadAsync(); } }; }
+        for (int i = 0; i < _tabs.Length; i++) { int n = i; _tabs[i].TextOnly = false; _tabs[i].IconSize = 16; _tabs[i].IconChar = i switch { 0 => IconChar.Book, 1 => IconChar.SyncAlt, _ => IconChar.Coins }; _tabs[i].Height = 48; _tabs[i].Margin = new Padding(0, 4, 8, 4); tabs.Controls.Add(_tabs[i]); _tabs[i].Click += async (_, _) => { if (!_busy && _area != (Area)n) { _area = (Area)n; ConfigureArea(); await ReloadAsync(); } }; }
         // The shared toolbar contract expects its status row immediately after the toolbar.
         // A nested catalog layout retains this contract without changing the top-level header/tabs.
         var catalog = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Margin = Padding.Empty };

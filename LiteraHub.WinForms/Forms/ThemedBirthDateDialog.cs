@@ -11,6 +11,8 @@ namespace LiteraHub.WinForms.Forms;
 
 public sealed class ThemedBirthDateDialog : Form
 {
+    private readonly DateTime _maximumDate;
+    private readonly DateTime _minimumDate;
     private DateTime _month;
     private DateTime _selection;
 
@@ -32,18 +34,23 @@ public sealed class ThemedBirthDateDialog : Form
 
     public DateTime? SelectedDate { get; private set; }
 
-    public ThemedBirthDateDialog(DateTime initial)
+    public ThemedBirthDateDialog(DateTime initial) : this(initial, false) { }
+
+    public ThemedBirthDateDialog(DateTime initial, bool reportDate) : this(initial, reportDate, null, null) { }
+
+    public ThemedBirthDateDialog(DateTime initial, bool reportDate, DateTime? minimumDate, DateTime? maximumDate)
     {
-        _selection = initial.Date > DateTime.Today
-            ? DateTime.Today
-            : initial.Date;
+        _minimumDate = reportDate ? minimumDate?.Date ?? DateTime.MinValue.Date : DateTime.MinValue.Date;
+        _maximumDate = reportDate ? maximumDate?.Date ?? DateTime.MaxValue.Date : DateTime.Today;
+        if (_minimumDate > _maximumDate) throw new ArgumentException("Invalid date range.");
+        _selection = ClampDate(initial.Date);
 
         _month = new DateTime(
             _selection.Year,
             _selection.Month,
             1);
 
-        Text = "Select Birth Date";
+        Text = reportDate ? "Select Report Date" : "Select Birth Date";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
@@ -207,6 +214,7 @@ public sealed class ThemedBirthDateDialog : Form
         {
             CommitYear();
 
+            if (!IsAllowed(SelectedCalendarDay)) return;
             SelectedDate = SelectedCalendarDay;
             DialogResult = DialogResult.OK;
             Close();
@@ -223,7 +231,7 @@ public sealed class ThemedBirthDateDialog : Form
             select
         });
 
-        var title = new Label { Text = "Select Birth Date", Font = Theme.Title, ForeColor = Theme.Colors.Text, Bounds = new Rectangle(12, 8, 230, 40), TextAlign = ContentAlignment.MiddleLeft };
+        var title = new Label { Text = reportDate ? "Select Report Date" : "Select Birth Date", Font = Theme.Title, ForeColor = Theme.Colors.Text, Bounds = new Rectangle(12, 8, 230, 40), TextAlign = ContentAlignment.MiddleLeft };
         var close = new ThemedWindowControls { ShowMinimizeButton = false, ShowMaximizeButton = false };
         close.Bind(this); close.SetSurfaceColor(Theme.Colors.Background);
         close.Location = new Point(ClientSize.Width - close.Width - 6, 6);
@@ -324,7 +332,7 @@ public sealed class ThemedBirthDateDialog : Form
             return;
         }
 
-        if (candidate > FirstDayOfCurrentMonth())
+        if (candidate > FirstDayOfCurrentMonth() || candidate < FirstAllowedMonth())
             return;
 
         _month = candidate;
@@ -339,8 +347,8 @@ public sealed class ThemedBirthDateDialog : Form
 
         int year = _month.Year + offset;
 
-        if (year < 1 ||
-            year > DateTime.Today.Year)
+        if (year < _minimumDate.Year ||
+            year > _maximumDate.Year)
             return;
 
         SetMonth(year, _month.Month);
@@ -354,8 +362,8 @@ public sealed class ThemedBirthDateDialog : Form
         if (int.TryParse(
             _yearText.Text.Trim(),
             out int year) &&
-            year >= 1 &&
-            year <= DateTime.Today.Year)
+            year >= _minimumDate.Year &&
+            year <= _maximumDate.Year)
         {
             SetMonth(year, _month.Month);
         }
@@ -385,6 +393,7 @@ public sealed class ThemedBirthDateDialog : Form
             candidate = FirstDayOfCurrentMonth();
         }
 
+        if (candidate < FirstAllowedMonth()) candidate = FirstAllowedMonth();
         _month = candidate;
 
         AdjustSelection();
@@ -404,10 +413,7 @@ public sealed class ThemedBirthDateDialog : Form
             DisplayMonth.Month,
             day);
 
-        SelectedCalendarDay =
-            candidate > DateTime.Today
-                ? DateTime.Today
-                : candidate;
+        SelectedCalendarDay = ClampDate(candidate);
     }
 
     private void RefreshMonth()
@@ -431,11 +437,17 @@ public sealed class ThemedBirthDateDialog : Form
         _surface.Invalidate();
     }
 
-    private static DateTime FirstDayOfCurrentMonth()
+    private bool IsAllowed(DateTime date) => date >= _minimumDate && date <= _maximumDate;
+
+    private DateTime ClampDate(DateTime date) => date < _minimumDate ? _minimumDate : date > _maximumDate ? _maximumDate : date;
+
+    private DateTime FirstAllowedMonth() => new DateTime(_minimumDate.Year, _minimumDate.Month, 1);
+
+    private DateTime FirstDayOfCurrentMonth()
     {
         return new DateTime(
-            DateTime.Today.Year,
-            DateTime.Today.Month,
+            _maximumDate.Year,
+            _maximumDate.Month,
             1);
     }
 
@@ -583,7 +595,7 @@ public sealed class ThemedBirthDateDialog : Form
                     day.ToString(
                         CultureInfo.InvariantCulture),
                     rect,
-                    date > DateTime.Today
+                    !_owner.IsAllowed(date)
                         ? c.TextMuted
                         : selected
                             ? c.OnAccent
@@ -644,7 +656,7 @@ public sealed class ThemedBirthDateDialog : Form
                 displayMonth.Month,
                 day);
 
-            if (date > DateTime.Today)
+            if (!_owner.IsAllowed(date))
                 return;
 
             _owner.SelectedCalendarDay = date;

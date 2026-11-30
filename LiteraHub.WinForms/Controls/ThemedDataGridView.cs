@@ -287,7 +287,8 @@ public sealed class ThemedDataGridView : DataGridView
         if (IsDisposed ||
             Disposing ||
             !IsHandleCreated ||
-            _refreshPending)
+            _refreshPending ||
+            _syncingScrollbars)
         {
             return;
         }
@@ -298,10 +299,15 @@ public sealed class ThemedDataGridView : DataGridView
         {
             BeginInvoke((MethodInvoker)(() =>
             {
-                _refreshPending = false;
-
-                if (!IsDisposed && !Disposing)
-                    RefreshScrollbars();
+                // Keep the pending flag set during layout changes caused by the overlays.
+                try
+                {
+                    if (!IsDisposed && !Disposing && IsHandleCreated &&
+                        ClientSize.Width > 0 && ClientSize.Height > 0 &&
+                        FindForm()?.WindowState != FormWindowState.Minimized)
+                        RefreshScrollbars();
+                }
+                finally { _refreshPending = false; }
             }));
         }
         catch (InvalidOperationException)

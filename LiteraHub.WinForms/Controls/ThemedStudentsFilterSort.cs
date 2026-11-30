@@ -18,10 +18,12 @@ public sealed class ThemedStudentsFilterSort : IconButton
     private readonly bool _copyMode;
     private string[]? _customStatuses;
     private string[]? _reportGroups;
+    private bool _operationalReport;
     internal int ReportGroupIndex => GenderIndex;
-    internal void ConfigureReportFilters(IEnumerable<string> groups)
+    internal void ConfigureReportFilters(IEnumerable<string> groups, bool operational = false)
     {
-        ConfigureStatuses(new[] { "All", "Include archived" });
+        _operationalReport = operational;
+        ConfigureStatuses(operational ? new[] { "All" } : new[] { "All", "Include archived" });
         _reportGroups = groups.ToArray();
     }
     internal void ClearReportGroup() => ClearGender();
@@ -288,7 +290,7 @@ public sealed class ThemedStudentsFilterSort : IconButton
         for (int i = 0; i < statuses.Length; i++)
         {
             int index = i;
-            Option(_reportGroups is not null && i == 0 ? "Active only" : statuses[i], _customStatuses is null ? statusIcons[i] : statuses[i] switch
+            Option(_reportGroups is not null && !_operationalReport && i == 0 ? "Active only" : statuses[i], _customStatuses is null ? statusIcons[i] : statuses[i] switch
             {
                 "All" => "all",
                 "Pending" or "Outstanding" or "Due Today" or "Unread" => "clock",
