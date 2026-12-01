@@ -40,6 +40,8 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.CreateVerifiedBackupAsync("NotTheOwnerPassword123!"));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.VerifyExistingBackupAsync("not-a-backup", "NotTheOwnerPassword123!"));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.TestRestoreAsync("not-a-backup", "NotTheOwnerPassword123!"));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.CreateFreshDatabaseAsync("NotTheOwnerPassword123!"));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.CreateRecoveredDatabaseAsync("not-a-backup", "NotTheOwnerPassword123!"));
             var state = await repo.GetDatabaseStateAsync();
             Assert.Equal(database, state.DatabaseName);
             Assert.Equal(state.ExpectedSchemaVersion, state.SchemaVersion);
@@ -75,6 +77,8 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetDatabaseStateAsync());
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.VerifyExistingBackupAsync("not-a-backup", "TestPassword123"));
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.TestRestoreAsync("not-a-backup", "TestPassword123"));
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.CreateFreshDatabaseAsync("TestPassword123"));
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.CreateRecoveredDatabaseAsync("not-a-backup", "TestPassword123"));
             session.SignIn(actor with { SessionVersion = version + 1 });
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.CreateVerifiedBackupAsync("NotTheOwnerPassword123!"));
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetAsync());
