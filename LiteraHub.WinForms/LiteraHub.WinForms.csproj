@@ -12,7 +12,7 @@
 		<Title>LiteraHub</Title>
 		<PackageId>LiteraHub</PackageId>
 		<Product>LiteraHub</Product>
-		<Version>1.0.0-rc.1</Version>
+		<Version>1.0.0</Version>
 		<AssemblyVersion>1.0.0.0</AssemblyVersion>
 		<FileVersion>1.0.0.0</FileVersion>
 
@@ -27,7 +27,7 @@
 		<RepositoryType>git</RepositoryType>
 
 		<PackageTags>library-management;winforms;csharp;dotnet;sql-server;education;inventory;desktop-application</PackageTags>
-		<PackageReleaseNotes>Initial release candidate of LiteraHub. Includes staff and student portals, catalog and physical inventory management, circulation, reservations, renewals, fines, notifications, dashboards, PDF reporting, activity auditing, database backup and recovery, nine application themes, and consolidated reusable UI controls.</PackageReleaseNotes>
+		<PackageReleaseNotes>First stable release of LiteraHub. Includes complete staff and student portals, physical inventory management, circulation, reservations, renewals, fines, notifications, PDF reporting, activity auditing, database backup and recovery, and nine application themes.</PackageReleaseNotes>
 
 		<IsPackable>false</IsPackable>
 	</PropertyGroup>
