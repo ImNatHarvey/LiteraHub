@@ -56,9 +56,12 @@ public sealed class StudentRepository : IStudentRepository
     public async Task<int> CreateAsync(StudentInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.StudentsAdd);
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
-        await using var tx = await conn.BeginTransactionAsync();
+        await using var tx = await conn.BeginTransactionAsync(IsolationLevel.Serializable);
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.StudentsAdd, RolePermission.StudentsView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.StudentsAdd);
         const string sql = """
             INSERT INTO dbo.Students
                 (StudentNo, FirstName, MiddleName, LastName, HouseNo, Street,
@@ -73,7 +76,8 @@ public sealed class StudentRepository : IStudentRepository
                  @MobileNo, @LandlineNo, @Email);
             """;
         int createdId = await conn.QuerySingleAsync<int>(sql, input, tx);
-        await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Students, AuditAction.Created, createdId));
+        await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Students, AuditAction.Created, createdId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.StudentsAdd);
         await tx.CommitAsync();
         return createdId;
     }
@@ -81,9 +85,12 @@ public sealed class StudentRepository : IStudentRepository
     public async Task<bool> UpdateAsync(int studentId, StudentInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.StudentsEdit);
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
-        await using var tx = await conn.BeginTransactionAsync();
+        await using var tx = await conn.BeginTransactionAsync(IsolationLevel.Serializable);
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.StudentsEdit, RolePermission.StudentsView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.StudentsEdit);
         const string sql = """
             UPDATE dbo.Students SET
                 StudentNo = @StudentNo, FirstName = @FirstName,
@@ -123,7 +130,8 @@ public sealed class StudentRepository : IStudentRepository
             input.BarangayName
         }, tx);
         if (affected > 0)
-            await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Students, AuditAction.Updated, studentId));
+            await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Students, AuditAction.Updated, studentId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.StudentsEdit);
         await tx.CommitAsync();
         return affected > 0;
     }
@@ -132,9 +140,12 @@ public sealed class StudentRepository : IStudentRepository
     // Never cascade into loan history or user accounts.
     public async Task<bool> DeleteAsync(int studentId)
     {
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.StudentsDelete);
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync(IsolationLevel.Serializable);
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.StudentsDelete, RolePermission.StudentsView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.StudentsDelete);
         const string sql = """
             DELETE s FROM dbo.Students AS s
             WHERE s.StudentId = @StudentId
@@ -146,7 +157,8 @@ public sealed class StudentRepository : IStudentRepository
             """;
         int affected = await conn.ExecuteAsync(sql, new { StudentId = studentId }, tx);
         if (affected > 0)
-            await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Students, AuditAction.Deleted, studentId));
+            await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Students, AuditAction.Deleted, studentId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.StudentsDelete);
         await tx.CommitAsync();
         return affected > 0;
     }
@@ -160,12 +172,14 @@ public sealed class StudentRepository : IStudentRepository
         // Record membership actions include their approved account lifecycle effects.
         // Recheck current staff grants in the transaction before touching either record.
         await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.StudentsArchiveRestore, RolePermission.StudentsView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.StudentsArchiveRestore);
         bool? previous = await conn.QuerySingleOrDefaultAsync<bool?>("""
             SELECT IsActive FROM dbo.Students WITH (UPDLOCK,HOLDLOCK) WHERE StudentId=@studentId;
             """, new { studentId }, tx);
         if (!previous.HasValue) return false;
         if (previous.Value == isActive)
         {
+            if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.StudentsArchiveRestore);
             await tx.CommitAsync();
             return true;
         }
@@ -207,6 +221,7 @@ public sealed class StudentRepository : IStudentRepository
         }
         await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Students,
             isActive ? AuditAction.Restored : AuditAction.Archived, studentId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.StudentsArchiveRestore);
         await tx.CommitAsync();
         return true;
     }

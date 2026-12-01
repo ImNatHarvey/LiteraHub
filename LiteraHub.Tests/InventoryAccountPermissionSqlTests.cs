@@ -128,6 +128,20 @@ public sealed class InventoryAccountPermissionSqlTests(ITestOutputHelper output)
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(() => accounts.GetRegistrationsAsync());
                 await Grant(RolePermission.StudentsView);
                 await Grant(RolePermission.BooksView);
+                // Staff student-record mutations must check live grants inside their own transaction.
+                var students = new StudentRepository(factory, session);
+                var studentInput = new StudentInput("STU-998876543", "Fixture", null, "Student", "1", "Test Street", "Test Municipality", "Test Province", "3000", new DateTime(2004, 1, 1), "Male", "09170000000", null, "fixture.record@example.invalid");
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.CreateAsync(studentInput));
+                await Grant(RolePermission.StudentsAdd);
+                int studentId = await students.CreateAsync(studentInput);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.UpdateAsync(studentId, studentInput with { FirstName = "Denied" }));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.DeleteAsync(studentId));
+                await Grant(RolePermission.StudentsEdit);
+                await Grant(RolePermission.StudentsDelete);
+                Assert.True(await students.UpdateAsync(studentId, studentInput with { FirstName = "Allowed" }));
+                await Revoke(RolePermission.StudentsView);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.DeleteAsync(studentId));
+                await Grant(RolePermission.StudentsView);
                 // Revoke the real session while keeping the account and role active.
                 await Grant(RolePermission.RolesView);
                 await Grant(RolePermission.RolesAdd);
@@ -148,10 +162,16 @@ public sealed class InventoryAccountPermissionSqlTests(ITestOutputHelper output)
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(Reject);
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(ChangeStatus);
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(Unlock);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.CreateAsync(studentInput with { StudentNo = "STU-998876544" }));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.UpdateAsync(studentId, studentInput with { FirstName = "Stale" }));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.DeleteAsync(studentId));
+                Assert.Equal("Allowed", await db.QuerySingleAsync<string>("SELECT FirstName FROM dbo.Students WHERE StudentId=@studentId;", new { studentId }));
+                Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.Students WHERE StudentNo=N'STU-998876544';"));
                 // A newly authenticated session with the updated version can use live grants.
                 session.SignIn(actor with { SessionVersion = version + 1 });
                 Assert.True(permissions.Can(RolePermission.BooksView));
                 Assert.True(permissions.Can(RolePermission.RolesAdd));
+                Assert.True(await students.DeleteAsync(studentId));
             }
             passed = true;
         }
