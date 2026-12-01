@@ -26,14 +26,15 @@ public sealed class ProfilePage : ThemedUserControl
     public bool IsBusy => _busy;
     private readonly Dictionary<ThemedTextField, (Label Caption, string Name, string Error)> _captions = new();
     private bool _hasKey;
-    public ProfilePage(IProfileService service, bool studentMode = false)
+    public ProfilePage(IProfileService service, bool studentMode = false, bool embedded = false)
     {
         _service = service;
         if (studentMode) Disposed += (_, _) => _editName.Dispose();
-        Padding = new Padding(Space.L, Space.L, 0, Space.L);
+        Padding = new Padding(Space.L, embedded ? 0 : Space.L, 0, Space.L);
         _surface.ReservedRightGutter = Space.L;
         _surface.SetContent(_grid);
         Controls.Add(_surface); Controls.Add(_subtitle); Controls.Add(_title);
+        if (embedded) { _title.Visible = false; _subtitle.Visible = false; }
         var identityFields = new List<Control>();
         string[] names = { "Username", "Full Name", "Assigned role", "Account ID / Status", "Created" };
         for (int i = 0; i < names.Length; i++)

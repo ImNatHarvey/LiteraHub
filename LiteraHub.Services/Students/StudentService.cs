@@ -115,7 +115,7 @@ public sealed class StudentService : IStudentService
         }
     }
 
-    private static ServiceResult PrepareAddress(StudentInput input, Student? existing, out StudentInput prepared)
+    internal static ServiceResult PrepareAddress(StudentInput input, Student? existing, out StudentInput prepared)
     {
         prepared = input;
         if (input is null) return ServiceResult.Fail("Student data is required.");
@@ -149,7 +149,7 @@ public sealed class StudentService : IStudentService
         }
     }
 
-    private static ServiceResult Validate(StudentInput? input)
+    internal static ServiceResult Validate(StudentInput? input)
     {
         if (input is null) return ServiceResult.Fail("Student data is required.");
         var required = new (string? Value, int Limit, string Label)[]
@@ -192,7 +192,7 @@ public sealed class StudentService : IStudentService
         return ServiceResult.Ok();
     }
 
-    private static StudentInput Normalize(StudentInput input)
+    internal static StudentInput Normalize(StudentInput input)
     {
         static string? Optional(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
         return input with

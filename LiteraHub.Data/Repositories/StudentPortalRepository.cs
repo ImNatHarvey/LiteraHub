@@ -27,6 +27,88 @@ public sealed class StudentPortalRepository(IDbConnectionFactory factory, ISessi
             """, new { userId = actor.UserId, sessionRole = actor.RoleName, sessionStudentId = actor.StudentId, sessionVersion = actor.SessionVersion });
         return session.Current == actor ? result : null;
     }
+    // Student self-service is a separate path. Staff StudentsEdit permission is never granted.
+    private UserSession RequireStudent()
+    {
+        var actor = session.Current;
+        if (actor is null || !StudentAccountPolicy.IsStudentRole(actor.RoleName) || actor.StudentId is not > 0)
+            throw new UnauthorizedAccessException("Student account required.");
+        return actor;
+    }
+
+    private static async Task<Student?> ReadOwnStudentAsync(System.Data.Common.DbConnection db,
+        System.Data.Common.DbTransaction? tx, UserSession actor)
+    {
+        // Serializable save transactions retain eligibility locks until commit.
+        string hint = tx is null ? "" : "WITH (UPDLOCK,HOLDLOCK)";
+        return await db.QuerySingleOrDefaultAsync<Student>($$"""
+            SELECT s.StudentId,s.StudentNo,s.FirstName,s.MiddleName,s.LastName,
+                   s.HouseNo,s.Street,s.Municipality,s.CityProvince,s.ZipCode,
+                   s.RegionCode,s.ProvinceCode,s.CityMunicipalityCode,s.BarangayCode,s.RegionName,s.BarangayName,
+                   s.BirthDate,s.Gender,s.MobileNo,s.LandlineNo,s.Email,s.IsActive,s.CreatedAt
+            FROM dbo.Users u JOIN dbo.Roles r ON r.RoleId=u.RoleId
+            JOIN dbo.Students s {{hint}} ON s.StudentId=u.StudentId
+            WHERE {{AccountEligibility.Sql}} AND {{AccountEligibility.OwnSession}};
+            """, new
+        {
+            userId = actor.UserId,
+            sessionRole = actor.RoleName,
+            sessionStudentId = actor.StudentId,
+            sessionVersion = actor.SessionVersion
+        }, tx);
+    }
+
+    public async Task<Student?> GetOwnDetailsAsync()
+    {
+        var actor = RequireStudent();
+        await using var db = factory.CreateConnection(); await db.OpenAsync();
+        var result = await ReadOwnStudentAsync(db, null, actor);
+        if (session.Current != actor) throw new UnauthorizedAccessException("Student session changed.");
+        return result;
+    }
+
+    private static StudentInput Snapshot(Student s) => new(s.StudentNo, s.FirstName, s.MiddleName, s.LastName,
+        s.HouseNo, s.Street, s.Municipality, s.CityProvince, s.ZipCode, s.BirthDate, s.Gender, s.MobileNo, s.LandlineNo, s.Email)
+    {
+        RegionCode = s.RegionCode,
+        ProvinceCode = s.ProvinceCode,
+        CityMunicipalityCode = s.CityMunicipalityCode,
+        BarangayCode = s.BarangayCode,
+        RegionName = s.RegionName,
+        BarangayName = s.BarangayName
+    };
+
+    // The caller supplies the record originally displayed and validated input, not a mutable account identity.
+    // The database rechecks ownership, live role, active state, credential setup and session version.
+    public async Task<bool> UpdateOwnDetailsAsync(Student expected, StudentInput input)
+    {
+        ArgumentNullException.ThrowIfNull(expected); ArgumentNullException.ThrowIfNull(input);
+        var actor = RequireStudent();
+        if (actor.StudentId != expected.StudentId || !string.Equals(expected.StudentNo, input.StudentNo, StringComparison.Ordinal))
+            throw new UnauthorizedAccessException("Only your own personal information can be updated. Student ID cannot change.");
+        await using var db = factory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        var current = await ReadOwnStudentAsync(db, tx, actor);
+        if (current is null || current.StudentId != expected.StudentId || session.Current != actor)
+            throw new UnauthorizedAccessException("Student session is no longer valid.");
+        // Avoid silently overwriting changes made since the editor was opened.
+        if (Snapshot(current) != Snapshot(expected)) return false;
+        var args = new DynamicParameters(input); args.Add("studentId", current.StudentId);
+        int affected = await db.ExecuteAsync("""
+            UPDATE dbo.Students SET FirstName=@FirstName,MiddleName=@MiddleName,LastName=@LastName,
+                HouseNo=@HouseNo,Street=@Street,Municipality=@Municipality,CityProvince=@CityProvince,
+                ZipCode=@ZipCode,RegionCode=@RegionCode,ProvinceCode=@ProvinceCode,
+                CityMunicipalityCode=@CityMunicipalityCode,BarangayCode=@BarangayCode,
+                RegionName=@RegionName,BarangayName=@BarangayName,BirthDate=@BirthDate,Gender=@Gender,
+                MobileNo=@MobileNo,LandlineNo=@LandlineNo,Email=@Email
+            WHERE StudentId=@studentId AND IsActive=1;
+            """, args, tx);
+        if (affected != 1) return false;
+        await AuditWriter.WriteAsync(db, tx, actor, new AuditEvent(AuditModule.Students, AuditAction.Updated, current.StudentId));
+        if (session.Current != actor) throw new UnauthorizedAccessException("Student session changed.");
+        await tx.CommitAsync(); return true;
+    }
+
     private const string SelectBooks = """
         SELECT
             b.BookId, b.Isbn, b.Title, b.Description,

@@ -26,6 +26,9 @@ public sealed class StudentDetailsPage : ThemedUserControl
     private readonly IStudentService _service;
     private readonly Student? _original;
     private readonly bool _canHardDelete;
+    private readonly bool _selfService;
+    public bool IsBusy => _busy;
+    public bool IsEditing => _editing;
     private readonly TableLayoutPanel _layout = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Margin = Padding.Empty, Padding = Padding.Empty };
     private readonly DetailsPageHeader _detailsHeader = new() { Dock = DockStyle.Fill };
     private readonly ScrollHost _scroll = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
@@ -84,26 +87,30 @@ public sealed class StudentDetailsPage : ThemedUserControl
 
     public event EventHandler? BackRequested;
 
-    private readonly IPermissionService _permissions;
+    private readonly IPermissionService? _permissions;
 
-    public StudentDetailsPage(IStudentService service, Student? student, bool canHardDelete, IPermissionService permissions)
+    public StudentDetailsPage(IStudentService service, Student? student, bool canHardDelete, IPermissionService? permissions, bool selfService = false)
     {
+        if (selfService && (student is null || canHardDelete)) throw new ArgumentException("An existing own student record is required.");
+        if (!selfService) ArgumentNullException.ThrowIfNull(permissions);
+        _selfService = selfService;
         _permissions = permissions;
         _service = service ?? throw new ArgumentNullException(nameof(service));
         _canHardDelete = canHardDelete;
         _original = student;
         _editing = student is null;
         Dock = DockStyle.Fill;
-        Padding = new Padding(Space.L, Space.L, 0, Space.L);
+        Padding = new Padding(Space.L, selfService ? 0 : Space.L, 0, Space.L);
         _detailsHeader.AlignBackToRightEdge = true;
         _layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Space.L));
         // Shared header occupies the same 56px title row + 42px subtitle row.
-        _layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 98));
+        _layout.RowStyles.Add(new RowStyle(SizeType.Absolute, selfService ? 0 : 98));
         _layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
         _layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
         _layout.Controls.Add(_detailsHeader, 0, 0);
+        if (selfService) _detailsHeader.Visible = false;
         _layout.Controls.Add(_scroll, 0, 2);
         _layout.SetColumnSpan(_scroll, 2);
         _layout.Controls.Add(_actionFooter, 0, 3);
@@ -584,13 +591,13 @@ public sealed class StudentDetailsPage : ThemedUserControl
         UpdateGeographicVisibility();
         _avatar.Editable = editing;
         _toolTip.SetToolTip(_avatar, editing ? "Change student photo" : null);
-        _save.AccessibleName = editing ? "Save Student" : "Edit Student";
+        _save.AccessibleName = _selfService ? (editing ? "Save Changes" : "Edit Details") : (editing ? "Save Student" : "Edit Student");
         // Match Book Editor: the three action buttons retain their positions
         // and remain visible for an existing record in View and Edit.
-        _save.Visible = _permissions.Can(_original is null ? RolePermission.StudentsAdd : RolePermission.StudentsEdit);
-        _archive.Visible = _original is not null && _permissions.Can(RolePermission.StudentsArchiveRestore);
+        _save.Visible = _selfService || _permissions?.Can(_original is null ? RolePermission.StudentsAdd : RolePermission.StudentsEdit) == true;
+        _archive.Visible = !_selfService && _original is not null && _permissions?.Can(RolePermission.StudentsArchiveRestore) == true;
         _archive.AccessibleName = _original?.IsActive == false ? "Restore Student" : "Archive Student";
-        _delete.Visible = _original is not null && _canHardDelete;
+        _delete.Visible = !_selfService && _original is not null && _canHardDelete;
         _delete.Enabled = _canHardDelete && !_busy;
         _cancel.Visible = _original is not null && editing;
         _detailsHeader.HeadingText = _original is null ? "Add Student" : editing ? "Edit Student" : "Student Details";
@@ -813,7 +820,7 @@ public sealed class StudentDetailsPage : ThemedUserControl
             _validationAttempted = false;
             ResetValidationCaptions();
             CatalogActionFeedback.Notify(this,
-                creating ? "Student added successfully." : "Student updated successfully.");
+                _selfService ? "Personal information updated successfully." : creating ? "Student added successfully." : "Student updated successfully.");
             BackRequested?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
@@ -825,7 +832,7 @@ public sealed class StudentDetailsPage : ThemedUserControl
 
     private async Task ToggleActiveAsync()
     {
-        if (_original is null || _busy) return;
+        if (_selfService || _original is null || _busy) return;
         bool active = !_original.IsActive;
         if (!ThemedMessageDialog.Confirm(FindForm(), active ? "Restore Student" : "Archive Student",
                 active ? "Restore this student record? An account disabled by this record's archival will be enabled if eligible. Other disabled accounts stay disabled."
@@ -852,7 +859,7 @@ public sealed class StudentDetailsPage : ThemedUserControl
 
     private async Task DeleteStudentAsync()
     {
-        if (_original is null || _busy || !_canHardDelete) return;
+        if (_selfService || _original is null || _busy || !_canHardDelete) return;
         if (!ThemedMessageDialog.Confirm(FindForm(), "Permanently Delete Student",
                 $"Permanently delete '{_original.FirstName} {_original.LastName}'?\n\n" +
                 "This cannot be undone. Students with borrowing history or linked accounts cannot be deleted.",
@@ -897,7 +904,7 @@ public sealed class StudentDetailsPage : ThemedUserControl
     // Same button label grouping, colors and icon geometry as BookEditorPage.
     private void DrawAction(PaintEventArgs e, Button button, int kind)
     {
-        string label = kind == 0 ? (_editing ? "Save Student" : "Edit Student")
+        string label = kind == 0 ? (_selfService ? (_editing ? "Save Changes" : "Edit Details") : (_editing ? "Save Student" : "Edit Student"))
             : kind == 2 ? "Delete Student"
             : (_original?.IsActive == false ? "Restore Student" : "Archive Student");
         if (_responsive && button.Width < 130)

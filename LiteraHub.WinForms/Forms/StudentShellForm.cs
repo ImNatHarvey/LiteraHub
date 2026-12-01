@@ -60,7 +60,7 @@ public sealed class StudentShellForm : Form
         _nav.ToggleRequested += (_, _) => { _compact = !_compact; ApplyNavigation(); };
         _nav.LogoutRequested += (_, _) => RequestLogout();
         Theme.Changed += ThemeChanged; _sessionTimer.Tick += async (_, _) => await ValidateSessionAsync();
-        FormClosing += (_, e) => { if (!_closing && (_page is ProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true })) { e.Cancel = true; return; } _closing = true; _sessionTimer.Stop(); };
+        FormClosing += (_, e) => { if (!_closing && (_page is StudentProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true })) { e.Cancel = true; return; } if (!_closing && _page is StudentProfilePage profilePage && !profilePage.ConfirmLeave()) { e.Cancel = true; return; } _closing = true; _sessionTimer.Stop(); };
         _host.Controls.Add(_loading); ApplyTheme(); ResumeLayout(true);
     }
     protected override void OnLoad(EventArgs e)
@@ -91,7 +91,8 @@ public sealed class StudentShellForm : Form
 
     private async Task NavigateAsync(string key, int? recordId, int? notificationId)
     {
-        if (_closing || _validating || (_page is ProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true })) { _nav.SelectItem(_key); return; }
+        if (_closing || _validating || (_page is StudentProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true })) { _nav.SelectItem(_key); return; }
+        if (_page is StudentProfilePage currentProfile && !currentProfile.ConfirmLeave()) { _nav.SelectItem(_key); return; }
         _validating = true;
         try
         {
@@ -108,7 +109,7 @@ public sealed class StudentShellForm : Form
             Control next;
             if (key == "profile")
             {
-                var profilePage = new ProfilePage(_profile, studentMode: true);
+                var profilePage = new StudentProfilePage(_profile, _portal);
                 profilePage.UsernameChanged += (_, _) => _nav.SetUser(_session.Current?.Username ?? "", "Student"); next = profilePage;
             }
             else if (key == "home") next = new DashboardPage(info, _portal, _circulation, NavigateAsync);
@@ -128,7 +129,7 @@ public sealed class StudentShellForm : Form
     }
     private async Task ValidateSessionAsync()
     {
-        if (_closing || _validating || !Enabled || (_page is ProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true })) return;
+        if (_closing || _validating || !Enabled || (_page is StudentProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true })) return;
         _validating = true;
         try
         {
@@ -148,8 +149,11 @@ public sealed class StudentShellForm : Form
     }
     private void RequestLogout()
     {
-        if (_closing || _validating || _page is ProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true }) return;
-        if (ThemedMessageDialog.Confirm(this, "Log out", "Log out of your student account?", false, "Log out")) EndSession();
+        if (_closing || _validating || _page is StudentProfilePage { IsBusy: true } || _page is StudentPortalPage { IsBusy: true }) return;
+        string message = _page is StudentProfilePage { HasUnsavedChanges: true }
+            ? "Log out of your student account and discard unsaved personal information changes?"
+            : "Log out of your student account?";
+        if (ThemedMessageDialog.Confirm(this, "Log out", message, false, "Log out")) EndSession();
     }
     private async Task<HeaderNoticeSnapshot> LoadHeaderNoticesAsync()
     {
