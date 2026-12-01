@@ -1,8 +1,8 @@
 # Database Schema and Inventory Rules
 
 Updated: December 1, 2026  
-Source baseline: `865cefa4b588dec497ba09362f9882aa13e7e975`  
-Published release: [`v1.0.0-rc.1`](https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0-rc.1) · Schema V28.
+Source baseline: `5022b9f5036d30733b663418946d4e467ed73677`  
+Published release: [`v1.0.0`](https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0) · Schema V28.
 
 ## Baseline
 `LiteraHub.Data/Bootstrap/Migrations.cs` is authoritative. Default instance `.\SQLEXPRESS`, database `LiteraHub`, Windows integrated authentication. No schema change is proposed for documentation or stable packaging.

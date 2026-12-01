@@ -1,8 +1,8 @@
 # Installation, Publishing and Recovery Guide
 
 Updated: December 1, 2026  
-Source baseline: `865cefa4b588dec497ba09362f9882aa13e7e975`  
-Published release: [`v1.0.0-rc.1`](https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0-rc.1) · Schema V28.
+Source baseline: `5022b9f5036d30733b663418946d4e467ed73677`  
+Published release: [`v1.0.0`](https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0) · Schema V28.
 
 ## Install on another Windows PC
 1. Install SQL Server Express Database Engine if no compatible accessible server exists. Use named instance SQLEXPRESS for the default configuration; ensure the intended Windows account has appropriate SQL permissions, including creation/bootstrap rights for first use. SQL Server installation may require elevation. Keep the SQL service running; SSMS is optional.
@@ -21,25 +21,20 @@ Default appsettings.json: Database.Server = `.\SQLEXPRESS`; Database.Name = `Lit
 ## Build and package (developer)
 Visual Studio: select Release; publish LiteraHub.WinForms to Folder, net10.0-windows, self-contained, win-x64. Disable single file, trimming and ReadyToRun for the established release process. Test executable with Visual Studio closed. Keep all runtime files and Assets together.
 
-The tested manual script is `tools/deployment/LiteraHub.Manual.iss`. Copy it into a separate deployment workspace's Installer folder along with the repository ICO. This is a reference script, not currently directly compilable from its repository location. Actual repo tree does not contain the previously proposed automated build script.
+The stable script is `tools/deployment/LiteraHub.Manual.iss`. Open it directly from the repository in Inno Setup 7.1.1 and compile with Ctrl+F9. It references the repository ICO and defaults to the external deployment workspace below. Override `PublishDir` and `ReleaseDir` via ISCC /D for another workspace. Preserve AppId=LiteraHub.Desktop, PrivilegesRequired=lowest and numeric VersionInfoProductVersion=1.0.0.0. The installer preserves appsettings.json and does not delete the SQL database.
 
 ```text
-LiteraHub/                 # external deployment workspace
-  Installer/
-    LiteraHub.Manual.iss
-    LiteraHub-Logo.ico
-  Publish/                 # full self-contained output
-  Releases/                # setup, archive, checksums
+Documents/Deployed Projects/LiteraHub/
+  Publish-V1.0/             # full self-contained stable output
+  Releases/v1.0.0/          # installer, portable archive, checksums
 ```
 
-Compile using Inno Setup (developer used 7.1.1). Preserve AppId=LiteraHub.Desktop and PrivilegesRequired=lowest. Numeric VersionInfoProductVersion must be 1.0.0.0; textual version may contain -rc.1. Script preserves appsettings.json during upgrade and uninstall. Existing SQL database is not removed by installer/uninstaller. Stable release should reconcile paths and version fields.
-
-For the existing RC1 workspace, execute each PowerShell line individually:
+Execute each PowerShell line individually after publishing and compiling:
 
 ```powershell
 $root = Join-Path $HOME "Documents\Deployed Projects\LiteraHub"
-Compress-Archive -Path "$root\Publish\*" -DestinationPath "$root\Releases\LiteraHub-1.0.0-rc.1-win-x64-portable.zip" -CompressionLevel Optimal -Force
-Set-Location "$root\Releases"
+Compress-Archive -Path "$root\Publish-V1.0\*" -DestinationPath "$root\Releases\v1.0.0\LiteraHub-1.0.0-win-x64-portable.zip" -CompressionLevel Optimal -Force
+Set-Location "$root\Releases\v1.0.0"
 Get-ChildItem -File | Where-Object { $_.Extension -in ".exe", ".zip" } | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content -Encoding ascii SHA256SUMS.txt
 ```
 

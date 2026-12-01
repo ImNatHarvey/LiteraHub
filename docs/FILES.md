@@ -1,8 +1,8 @@
 # File Map and Responsibilities
 
 Updated: December 1, 2026  
-Source baseline: `865cefa4b588dec497ba09362f9882aa13e7e975`  
-Published release: [`v1.0.0-rc.1`](https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0-rc.1) · Schema V28.
+Source baseline: `5022b9f5036d30733b663418946d4e467ed73677`  
+Published release: [`v1.0.0`](https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0) · Schema V28.
 
 Paths are relative to repository root.
 
@@ -28,7 +28,7 @@ Paths are relative to repository root.
 | LiteraHub.Services/ | Domain services and validation |
 | LiteraHub.Tests/ | Unit and SQL integration tests |
 | .github/workflows/build.yml | CI definition |
-| tools/deployment/LiteraHub.Manual.iss | Tested external-folder installer reference |
+| tools/deployment/LiteraHub.Manual.iss | Stable installer script with configurable publish and release directories |
 
 ## Shared WinForms controls
 `DetailsPageHeader`, `DetailsActionFooter`, `ThemedPaginationFooter`, `ThemedSearchBox`, `ThemedDataGridView`, `CatalogToolbarExtras`, `CatalogEmptyState`, `CatalogValidationController`, `CatalogActionFeedback`, `ThemedFilterDropdown`, `ModuleSummaryCard`, `ModuleSummaryCardStrip`, `ThemedSectionCard`, `ResponsiveSectionLayout`, `ResponsiveDetailsPair`, `ScrollHost`, `GridScrollBar`, `ThemedDialogChrome`, `ShellAccountControls` and `SidebarNav` are existing reuse points under `LiteraHub.WinForms/Controls/`. Inspect exact APIs before extending them.

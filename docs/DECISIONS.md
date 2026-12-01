@@ -1,8 +1,8 @@
 # Architecture and Decisions
 
 Updated: December 1, 2026  
-Source baseline: `865cefa4b588dec497ba09362f9882aa13e7e975`  
-Published release: [`v1.0.0-rc.1`](https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0-rc.1) · Schema V28.
+Source baseline: `5022b9f5036d30733b663418946d4e467ed73677`  
+Published release: [`v1.0.0`](https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0) · Schema V28.
 
 ## Architecture
 Core defines contracts/models and policies; Data implements Dapper repositories, SQL migrations and bootstrap; Services implements business logic and validation; WinForms presents staff/student workflows; Tests covers unit and SQL integration behavior. Program.cs composes dependencies.
@@ -22,7 +22,7 @@ Use existing shared themed controls, headers, action footers, pagination, filter
 ## Database and distribution
 V1–V28 migrations are immutable after application. Use the same operational database name LiteraHub. Destructive maintenance requires owner confirmation and a verified backup; test restoration is isolated. Auto backup operates during owner sessions. Keep SQL backups and external images protected separately.
 
-Use self-contained win-x64 folder publishing, no trimming or single-file bundling, branded executable and per-user Inno Setup installer. Keep appsettings.json on upgrades/uninstall, do not package private data, and attach binaries to GitHub Releases rather than Git source history. RC1 is unsigned; stable packaging remains pending.
+Use self-contained win-x64 folder publishing, no trimming or single-file bundling, branded executable and per-user Inno Setup installer. Keep appsettings.json on upgrades/uninstall, do not package private data, and attach binaries to GitHub Releases rather than Git source history. The stable installer is unsigned.
 
 ## Maintenance contract
 Inspect current source before changing it. Preserve accepted behavior, use versioned migrations only when necessary, test affected workflows and full regression for cross-cutting changes. Report actual verification and never silently reset live data.

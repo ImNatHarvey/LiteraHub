@@ -2,7 +2,7 @@
   <img src="LiteraHub.WinForms/Assets/Brand/LiteraHub-Logo.png" alt="LiteraHub logo" width="120" />
   <h1>LiteraHub</h1>
   <p>A Windows desktop library management system for educational institutions.</p>
-  <a href="https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0-rc.1"><img src="https://img.shields.io/badge/release-1.0.0--rc.1-blue" alt="Release candidate" /></a>
+  <a href="https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-1.0.0-blue" alt="Stable release" /></a>
   <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D4" alt="Windows x64" />
   <img src="https://img.shields.io/badge/database-SQL%20Server-CC2927" alt="SQL Server" />
@@ -92,7 +92,7 @@ Run regression tests from the repository root on a development SQL Server instan
 $env:LITERAHUB_TEST_SQL_SERVER = ".\SQLEXPRESS"; dotnet test -c Release
 ```
 
-Latest developer-reported Release regression (December 1, 2026): **162 passed, 0 failed, 0 skipped**. Without SQL configuration, integration tests may be skipped. Manual standalone and recovery testing were reported successful; factory-reset acceptance is tracked separately in the progress document.
+Latest developer-reported Release regression (December 1, 2026): **162 passed, 0 failed, 0 skipped**. Without SQL configuration, integration tests may be skipped. Manual standalone, recovery, and final release acceptance were reported successful by the developer.
 
 ## Security and recovery
 
@@ -112,7 +112,7 @@ System Owner authorization is distinct from assignable roles. Use trusted librar
 
 ## Release status
 
-The RC1 installer and portable ZIP are published. Stable v1.0.0 packaging is pending; this README does not claim that the stable release already exists. Minor search-format and gender-substring issues are accepted for future maintenance. See the progress and open questions documents for remaining release gates.
+**Stable v1.0.0 was published December 1, 2026.** The installer, portable ZIP and SHA256 checksums are available on the [official release page](https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0). RC1 remains available for release history. The planned initial development scope is complete; minor search-format and gender-substring issues are deferred to maintenance.
 
 ## Development team
 
