@@ -55,6 +55,7 @@ internal sealed class StudentPortalPage : ThemedUserControl
     private long[]? _homeValues;
     private string _homeMessage = string.Empty;
 
+    public event EventHandler? NotificationsChanged;
     public bool IsBusy => _busy;
 
     private int PageSize => new[] { 10, 25, 50, 100 }[Math.Clamp(_size.SelectedIndex, 0, 3)];
@@ -479,6 +480,7 @@ internal sealed class StudentPortalPage : ThemedUserControl
         try
         {
             await _circulation.MarkAllNotificationsReadAsync();
+            NotificationsChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
@@ -679,6 +681,7 @@ internal sealed class StudentPortalPage : ThemedUserControl
                         page.SetAction("Mark Read", async () =>
                         {
                             await _circulation.MarkNotificationReadAsync(notice.NotificationId);
+                            NotificationsChanged?.Invoke(this, EventArgs.Empty);
                             Complete("Notification marked read.");
                         });
                     break;

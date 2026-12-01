@@ -33,6 +33,24 @@ internal static class Migrations
         new Migration(25, "Configure overdue borrowing restriction", V25()),
         new Migration(26, "Separate request and renewal permissions", V26()),
         new Migration(27, "Separate copy and student account permissions", V27()),
+        new Migration(28, "Persist staff notification episodes", V28()),
+    };
+
+    private static string[] V28() => new[]
+    {
+        """
+        CREATE TABLE dbo.StaffNotifications (
+            NotificationId BIGINT IDENTITY PRIMARY KEY,
+            UserId INT NOT NULL REFERENCES dbo.Users(UserId) ON DELETE CASCADE,
+            Kind NVARCHAR(32) NOT NULL CHECK (Kind IN(N'low-stock',N'overdue',N'due-today',N'pending-requests',N'pending-renewals')),
+            EntityId INT NOT NULL CHECK (EntityId>0),
+            CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+            ReadAt DATETIME2 NULL,
+            ResolvedAt DATETIME2 NULL
+        );
+        CREATE UNIQUE INDEX UX_StaffNotifications_Active ON dbo.StaffNotifications(UserId,Kind,EntityId) WHERE ResolvedAt IS NULL;
+        CREATE INDEX IX_StaffNotifications_History ON dbo.StaffNotifications(UserId,NotificationId DESC) INCLUDE(Kind,EntityId,CreatedAt,ReadAt,ResolvedAt);
+        """
     };
 
     private static string[] V27() => new[]

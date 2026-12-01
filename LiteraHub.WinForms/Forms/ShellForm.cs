@@ -51,6 +51,7 @@ public sealed class ShellForm : Form
             "The four summary lists. Step 7."),
 
         new("activity", "Activity Log", IconChar.List, RolePermission.ActivityLogView, "Read-only activity history."),
+        new("notices", "Notifications", IconChar.Bell, null, "Personal library alerts."),
         new("users", "Users", AppIcons.Users,
             RolePermission.UsersView,
             "Staff accounts.") ,
@@ -61,6 +62,7 @@ public sealed class ShellForm : Form
     private readonly LibraryConfigurationRepository? _configuration;
     private readonly ReportRepository? _reports;
     private readonly ActivityLogRepository? _activity;
+    private readonly StaffNotificationRepository? _staffNotices;
     private readonly ISessionContext _session;
     private readonly IPermissionService _permissions;
     private readonly IAuthService _auth;
@@ -154,13 +156,14 @@ public sealed class ShellForm : Form
         IAuthorCreationService authors,
         IBookMetadataService metadata,
         IStudentService students,
-        IStaffUserService staffUsers, IRoleService roles, IProfileService profile, StudentAccountRepository? studentAccounts = null, ICirculationRepository? circulation = null, CopyInventoryRepository? copyInventory = null, LibraryConfigurationRepository? configuration = null, ReportRepository? reports = null, ActivityLogRepository? activity = null)
+        IStaffUserService staffUsers, IRoleService roles, IProfileService profile, StudentAccountRepository? studentAccounts = null, ICirculationRepository? circulation = null, CopyInventoryRepository? copyInventory = null, LibraryConfigurationRepository? configuration = null, ReportRepository? reports = null, ActivityLogRepository? activity = null, StaffNotificationRepository? staffNotices = null)
     {
         if (session.Current is not { } actor || actor.StudentId.HasValue || !StudentAccountPolicy.IsValidIdentity(actor.RoleName, actor.StudentId) || StudentAccountPolicy.IsStudentRole(actor.RoleName))
             throw new UnauthorizedAccessException("Staff session required.");
         _configuration = configuration;
         _reports = reports;
         _activity = activity;
+        _staffNotices = staffNotices;
         _studentAccounts = studentAccounts;
         _circulation = circulation;
         _copyInventory = copyInventory;
@@ -194,7 +197,7 @@ public sealed class ShellForm : Form
             throw new ArgumentNullException(nameof(staffUsers));
 
         _pages = AllPages
-            .Where(p => (p.Key != "configuration" || _configuration is not null) && (p.Permission is null || permissions.Can(p.Permission.Value) || (p.Key == "users" && permissions.Can(RolePermission.RolesView))))
+            .Where(p => (p.Key != "notices" || (_staffNotices is not null && (permissions.Can(RolePermission.BooksView) || permissions.Can(RolePermission.BorrowReturnView)))) && (p.Key != "configuration" || _configuration is not null) && (p.Permission is null || permissions.Can(p.Permission.Value) || (p.Key == "users" && permissions.Can(RolePermission.RolesView))))
             .Select(p => p.Key == "users" && !permissions.Can(RolePermission.UsersView) ? p with { Title = "Roles && Permissions" } : p)
             .ToList();
 
@@ -259,7 +262,7 @@ public sealed class ShellForm : Form
         _nav.HideAccountFooter();
         _accountControls = new ShellAccountControls(
             () => (_session.Current?.Username ?? "", _session.Current?.RoleName ?? ""),
-            () => ShowPage("profile"), Logout, LoadHeaderAlertsAsync);
+            () => ShowPage("profile"), Logout, LoadHeaderAlertsAsync, () => ShowPage("notices"), MarkAllStaffNoticesAsync, "Library Alerts");
         _accountControls.Anchor = AnchorStyles.Right;
         _topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _topBar.Controls.Add(_accountControls, 1, 0);
@@ -374,27 +377,37 @@ public sealed class ShellForm : Form
         finally { _root.ResumeLayout(true); }
     }
 
+    private long _noticeThroughId;
     private async Task<HeaderNoticeSnapshot> LoadHeaderAlertsAsync()
     {
         var actor = _session.Current;
-        if (actor is null) return new(0, Array.Empty<HeaderNotice>());
-        var items = new List<HeaderNotice>(); int count = 0;
-        void Add(string label, int n, string key, string filter) { if (n <= 0) return; count += n; items.Add(new($"{label} ({n})", () => ShowPage(key, filter))); }
-        if (_permissions.Can(RolePermission.BorrowReturnView) && _circulation is not null)
+        if (actor is null || _staffNotices is null) return new(0, Array.Empty<HeaderNotice>());
+        var groups = await _staffNotices.GetGroupsAsync();
+        if (_session.Current != actor || IsDisposed) return new(0, Array.Empty<HeaderNotice>());
+        _noticeThroughId = groups.Count == 0 ? 0 : groups.Max(x => x.ThroughId);
+        var items = groups.Select(g => new HeaderNotice(
+            $"{StaffNotificationRepository.Label(g.Kind)} ({g.ActiveCount})" + (g.UnreadCount > 0 && g.UnreadCount != g.ActiveCount ? $" · {g.UnreadCount} unread" : ""),
+            () => _ = OpenStaffNoticeAsync(g.Kind, g.ThroughId), g.UnreadCount > 0)).ToArray();
+        return new(groups.Sum(g => g.UnreadCount), items);
+    }
+    private async Task MarkAllStaffNoticesAsync()
+    {
+        if (_staffNotices is not null) await _staffNotices.MarkReadAsync(_noticeThroughId);
+    }
+    private bool CanOpenAlert(string kind) => kind == "low-stock" ? _permissions.Can(RolePermission.BooksView) : _permissions.Can(RolePermission.BorrowReturnView);
+    private bool AlertNavigationBlocked => _currentPage is ReportsPage { IsBusy: true } || _currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true } || _currentPage is StaffNotificationsPage { IsBusy: true };
+    private async Task OpenStaffNoticeAsync(string kind, long? through = null)
+    {
+        if (AlertNavigationBlocked || !CanOpenAlert(kind)) return;
+        var actor = _session.Current;
+        try
         {
-            var loans = await _circulation.SearchAsync(new LoanQuery(PageSize: 1));
-            Add("Overdue Loans", loans.Summary.Overdue, "borrow", "overdue");
-            Add("Due Today", loans.Summary.DueToday, "borrow", "due-today");
-            if (_circulation is CirculationRepository actual)
-            {
-                int pending = 0, renewals = 0;
-                for (int page = 1; ; page++) { var rows = await actual.GetRequestsAsync(page, 100); pending += rows.Count(x => x.Status == "Pending"); if (rows.Count < 100) break; }
-                for (int page = 1; ; page++) { var rows = await actual.GetRenewalsAsync(page, 100); renewals += rows.Count(x => x.Status == "Pending"); if (rows.Count < 100) break; }
-                Add("Pending Requests", pending, "borrow", "pending-requests"); Add("Pending Renewals", renewals, "borrow", "pending-renewals");
-            }
+            if (through.HasValue && _staffNotices is not null) await _staffNotices.MarkReadAsync(through.Value, kind);
+            if (IsDisposed || _session.Current != actor || AlertNavigationBlocked || !CanOpenAlert(kind)) return;
+            ShowPage(kind == "low-stock" ? "books" : "borrow", kind);
         }
-        if (_permissions.Can(RolePermission.BooksView)) Add("Low Stock Titles", (await _books.GetAllAsync()).Count(x => x.IsActive && x.LendableCopies <= 2), "books", "low-stock");
-        return _session.Current == actor && !IsDisposed ? new(count, items) : new(0, Array.Empty<HeaderNotice>());
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); if (!IsDisposed) ThemedMessageDialog.ShowAlert(this, "Notifications", "Unable to open the alert."); }
+        finally { if (!IsDisposed) _ = _accountControls.RefreshAsync(); }
     }
 
     private void Logout()
@@ -437,6 +450,11 @@ public sealed class ShellForm : Form
         else if (key == "activity" && _activity is not null)
         {
             next = new ActivityLogPage(_activity, _permissions);
+        }
+        else if (key == "notices" && _staffNotices is not null)
+        {
+            if (!_permissions.Can(RolePermission.BooksView) && !_permissions.Can(RolePermission.BorrowReturnView)) return;
+            next = new StaffNotificationsPage(_staffNotices, kind => OpenStaffNoticeAsync(kind), () => _ = _accountControls.RefreshAsync());
         }
         else if (key == "reports" && _reports is not null)
         {

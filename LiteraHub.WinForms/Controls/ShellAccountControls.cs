@@ -4,10 +4,10 @@ using LiteraHub.WinForms.Theming;
 
 namespace LiteraHub.WinForms.Controls;
 
-public sealed record HeaderNotice(string Text, Action Open);
+public sealed record HeaderNotice(string Text, Action Open, bool Unread = false);
 public sealed record HeaderNoticeSnapshot(int Count, IReadOnlyList<HeaderNotice> Items);
 
-// Shared by both shells. Staff badges count current actionable records; student badges count unread notices.
+// Shared by both shells. Badges count persisted unread notices.
 public sealed class ShellAccountControls : UserControl
 {
     private readonly IconButton _profile = Make(IconChar.UserCircle, "Account menu");
@@ -19,6 +19,9 @@ public sealed class ShellAccountControls : UserControl
     private readonly Func<Task<HeaderNoticeSnapshot>> _load;
     private readonly Action _openProfile, _logout;
     private readonly Action? _openNotices;
+    private readonly Func<Task>? _markAll;
+    private readonly string _noticeHeading;
+    private bool _refreshAgain;
     private HeaderNoticeSnapshot? _snapshot;
     private bool _busy, _disposed;
     private int _menuWidth = 240;
@@ -29,9 +32,9 @@ public sealed class ShellAccountControls : UserControl
     private const int MenuIconSize = 22;
     private const int IconGap = 12;
     public ShellAccountControls(Func<(string Username, string Role)> identity, Action openProfile, Action logout,
-        Func<Task<HeaderNoticeSnapshot>> load, Action? openNotices = null)
+        Func<Task<HeaderNoticeSnapshot>> load, Action? openNotices = null, Func<Task>? markAll = null, string noticeHeading = "Notifications")
     {
-        _identity = identity; _openProfile = openProfile; _logout = logout; _load = load; _openNotices = openNotices;
+        _identity = identity; _openProfile = openProfile; _logout = logout; _load = load; _openNotices = openNotices; _markAll = markAll; _noticeHeading = noticeHeading;
         DoubleBuffered = true; Size = new Size(108, 40); Margin = Padding.Empty; Padding = Padding.Empty;
         _bell.Bounds = new Rectangle(0, 0, 48, 40); _profile.Bounds = new Rectangle(48, 0, 44, 40);
         Controls.AddRange(new Control[] { _profile, _bell });
@@ -61,13 +64,15 @@ public sealed class ShellAccountControls : UserControl
     public void Start() { if (_disposed) return; _timer.Start(); _ = RefreshAsync(); }
     public async Task RefreshAsync()
     {
-        if (_disposed || _busy || FindForm()?.WindowState == FormWindowState.Minimized) return;
+        if (_disposed || FindForm()?.WindowState == FormWindowState.Minimized) return;
+        if (_busy) { _refreshAgain = true; return; }
         _busy = true;
         try { var result = await _load(); if (!_disposed) _snapshot = result; }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); if (!_disposed) _snapshot = null; }
         finally
         {
             _busy = false;
+            if (_refreshAgain && !_disposed) { _refreshAgain = false; _ = RefreshAsync(); }
             if (!_disposed) { _tips.SetToolTip(_bell, _snapshot is null ? "Notifications unavailable" : $"Notifications ({_snapshot.Count})"); _bell.Invalidate(); }
         }
     }
@@ -88,7 +93,7 @@ public sealed class ShellAccountControls : UserControl
         _menu.Padding = new Padding(MenuInset, MenuVerticalInset, MenuInset, MenuVerticalInset);
         _menu.Font = Theme.Body; _menu.BackColor = Theme.Colors.Surface; _menu.ForeColor = Theme.Colors.Text; _menu.Renderer = new HeaderMenuRenderer();
     }
-    private void Add(string text, Action? action = null, IconChar icon = IconChar.None)
+    private void Add(string text, Action? action = null, IconChar icon = IconChar.None, bool unread = false, bool noticeRow = false)
     {
         var c = Theme.Colors;
         var item = new ToolStripMenuItem(text.Replace("&", "&&"))
@@ -100,11 +105,12 @@ public sealed class ShellAccountControls : UserControl
             Size = new Size(_menuWidth - MenuInset * 2, action is null ? 36 : 42),
             Margin = Padding.Empty,
             Padding = Padding.Empty,
-            TextAlign = ContentAlignment.MiddleLeft
+            TextAlign = ContentAlignment.MiddleLeft,
+            Tag = noticeRow ? (object)unread : null
         };
         if (icon != IconChar.None)
         {
-            var image = icon.ToBitmap(IconFont.Auto, 22, c.TextMuted);
+            var image = icon.ToBitmap(IconFont.Auto, 22, unread ? c.Accent : c.TextMuted);
             item.Image = image;
             item.Disposed += (_, _) => image.Dispose();
         }
@@ -125,12 +131,12 @@ public sealed class ShellAccountControls : UserControl
         foreach (ToolStripItem item in _menu.Items)
         {
             if (item is ToolStripSeparator) continue;
-            using var bold = item.Enabled ? null : new Font(item.Font, FontStyle.Bold);
+            using var bold = !item.Enabled || item.Tag is true ? new Font(item.Font, FontStyle.Bold) : null;
             int textWidth = TextRenderer.MeasureText((item.Text ?? string.Empty).Replace("&&", "&"),
                 bold ?? item.Font, new Size(int.MaxValue, int.MaxValue),
                 TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
             int left = RowLeft + (item.Image is null ? 0 : MenuIconSize + IconGap);
-            width = Math.Max(width, textWidth + left + RowRight + MenuInset * 2 + 4);
+            width = Math.Max(width, textWidth + left + RowRight + (item.Tag is true ? 14 : 0) + MenuInset * 2 + 4);
         }
         _menu.SuspendLayout();
         try
@@ -159,12 +165,20 @@ public sealed class ShellAccountControls : UserControl
     }
     private void OpenNoticeMenu()
     {
-        _menuWidth = 240; ResetMenu(); Add(_openNotices is null ? "Library Alerts" : "Notifications", icon: IconChar.Bell); AddSeparator();
+        _menuWidth = 240; ResetMenu(); Add(_noticeHeading, icon: IconChar.Bell); AddSeparator();
         if (_snapshot is null) Add("Notifications unavailable");
         else if (_snapshot.Items.Count == 0) Add("No new notifications");
-        else foreach (var notice in _snapshot.Items) Add(notice.Text.TrimStart('•', ' '), notice.Open, notice.Text.StartsWith("•") ? IconChar.Bell : IconChar.CheckCircle);
+        else foreach (var notice in _snapshot.Items) Add(notice.Text, notice.Open, notice.Unread ? IconChar.Bell : IconChar.CheckCircle, notice.Unread, true);
+        if (_markAll is not null && _snapshot is { Count: > 0 }) { AddSeparator(); Add("Mark All as Read", () => _ = MarkAllAsync(), IconChar.CheckCircle); }
         if (_openNotices is not null) { AddSeparator(); Add("View All Notifications", _openNotices, IconChar.Bell); }
         ShowMenu(_bell);
+    }
+    private async Task MarkAllAsync()
+    {
+        if (_disposed || _markAll is null) return;
+        try { await _markAll(); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); if (!_disposed) LiteraHub.WinForms.Forms.ThemedMessageDialog.ShowAlert(FindForm(), "Notifications", "Unable to mark notifications as read."); }
+        finally { if (!_disposed) await RefreshAsync(); }
     }
     private void ThemeChanged(object? sender, EventArgs e) { if (!_disposed) { _menu.Close(); ApplyTheme(); } }
     private void ApplyTheme()
@@ -193,7 +207,7 @@ public sealed class ShellAccountControls : UserControl
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
         {
             var c = Theme.Colors;
-            using var brush = new SolidBrush(e.Item.Selected && e.Item.Enabled ? c.AccentSoft : c.Surface);
+            using var brush = new SolidBrush((e.Item.Selected && e.Item.Enabled) || e.Item.Tag is true ? c.AccentSoft : c.Surface);
             e.Graphics.FillRectangle(brush, new Rectangle(Point.Empty, e.Item.Size));
         }
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
@@ -210,11 +224,12 @@ public sealed class ShellAccountControls : UserControl
             if (item.Image is { } image)
                 e.Graphics.DrawImage(image, new Rectangle(RowLeft, (h - MenuIconSize) / 2, MenuIconSize, MenuIconSize));
             int left = RowLeft + (item.Image is null ? 0 : MenuIconSize + IconGap);
-            using var headingFont = item.Enabled ? null : new Font(item.Font, FontStyle.Bold);
+            using var headingFont = !item.Enabled || item.Tag is true ? new Font(item.Font, FontStyle.Bold) : null;
             TextRenderer.DrawText(e.Graphics, (item.Text ?? string.Empty).Replace("&&", "&"), headingFont ?? item.Font,
-                new Rectangle(left, 0, Math.Max(1, item.Width - left - RowRight), h), c.Text,
+                new Rectangle(left, 0, Math.Max(1, item.Width - left - RowRight - (item.Tag is true ? 14 : 0)), h), item.Tag is false ? c.TextMuted : c.Text,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
                 TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            if (item.Tag is true) { using var dot = new SolidBrush(c.Accent); e.Graphics.FillEllipse(dot, item.Width - RowRight - 7, (h - 7) / 2, 7, 7); }
         }
         protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
         {

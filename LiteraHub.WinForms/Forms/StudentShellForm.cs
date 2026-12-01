@@ -46,7 +46,7 @@ public sealed class StudentShellForm : Form
         _main.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); _main.RowStyles.Add(new RowStyle(SizeType.Absolute, 56)); _main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); _topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); _topBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _accountControls = new ShellAccountControls(() => (_session.Current?.Username ?? "", "Student"),
-            () => _ = NavigateAsync("profile"), RequestLogout, LoadHeaderNoticesAsync, () => _ = NavigateAsync("notices"));
+            () => _ = NavigateAsync("profile"), RequestLogout, LoadHeaderNoticesAsync, () => _ = NavigateAsync("notices"), _circulation.MarkAllNotificationsReadAsync);
         _accountControls.Anchor = AnchorStyles.Right;
         _topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _topBar.Controls.Add(_accountControls, 1, 0);
@@ -112,7 +112,7 @@ public sealed class StudentShellForm : Form
                 profilePage.UsernameChanged += (_, _) => _nav.SetUser(_session.Current?.Username ?? "", "Student"); next = profilePage;
             }
             else if (key == "home") next = new DashboardPage(info, _portal, _circulation, NavigateAsync);
-            else { next = new StudentPortalPage(key, info, _portal, _circulation, async target => await NavigateAsync(target), recordId); }
+            else { var portalPage = new StudentPortalPage(key, info, _portal, _circulation, async target => await NavigateAsync(target), recordId); portalPage.NotificationsChanged += (_, _) => _ = _accountControls.RefreshAsync(); next = portalPage; }
             _host.SuspendLayout();
             try
             {
@@ -158,9 +158,8 @@ public sealed class StudentShellForm : Form
         int count = await _circulation.GetUnreadNotificationCountAsync();
         var rows = await _circulation.GetNotificationsAsync(1, 8);
         if (_closing || IsDisposed || _session.Current != actor) return new(0, Array.Empty<HeaderNotice>());
-        var items = rows.Select(x => new HeaderNotice((x.ReadAt.HasValue ? "" : "• ") +
-            string.Concat(x.Kind.Select((c, i) => i > 0 && char.IsUpper(c) ? " " + c : c.ToString())),
-            () => { if (_session.Current == actor) _ = OpenNotificationAsync(x.Kind, x.EntityId, x.NotificationId); })).ToArray();
+        var items = rows.Select(x => new HeaderNotice(string.Concat(x.Kind.Select((c, i) => i > 0 && char.IsUpper(c) ? " " + c : c.ToString())),
+            () => { if (_session.Current == actor) _ = OpenNotificationAsync(x.Kind, x.EntityId, x.NotificationId); }, !x.ReadAt.HasValue)).ToArray();
         return new(count, items);
     }
     private Task OpenNotificationAsync(string kind, int entityId, int notificationId)
