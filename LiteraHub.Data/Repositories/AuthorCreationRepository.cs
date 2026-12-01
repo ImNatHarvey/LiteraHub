@@ -2,6 +2,7 @@
 using Dapper;
 using LiteraHub.Core.Interfaces;
 using LiteraHub.Core.Models;
+using LiteraHub.Core.Security;
 
 namespace LiteraHub.Data.Repositories;
 
@@ -22,11 +23,14 @@ public sealed class AuthorCreationRepository
     {
         ArgumentNullException.ThrowIfNull(input);
 
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.AuthorsAdd);
         await using var connection =
             _factory.CreateConnection();
 
         await connection.OpenAsync();
         await using var tx = await connection.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(connection, tx, actor, RolePermission.AuthorsAdd, RolePermission.AuthorsView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.AuthorsAdd);
 
         int createdId = await connection.QuerySingleAsync<int>(
             """
@@ -39,7 +43,8 @@ public sealed class AuthorCreationRepository
                  @Gender, @BirthDate, 1);
             """,
             input, tx);
-        await AuditWriter.WriteAsync(connection, tx, _session.Current, new AuditEvent(AuditModule.Authors, AuditAction.Created, createdId));
+        await AuditWriter.WriteAsync(connection, tx, actor, new AuditEvent(AuditModule.Authors, AuditAction.Created, createdId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.AuthorsAdd);
         await tx.CommitAsync();
         return createdId;
     }
@@ -91,11 +96,14 @@ public sealed class AuthorCreationRepository
         int authorId,
         AuthorInput input)
     {
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.AuthorsEdit);
         await using var connection =
             _factory.CreateConnection();
 
         await connection.OpenAsync();
         await using var tx = await connection.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(connection, tx, actor, RolePermission.AuthorsEdit, RolePermission.AuthorsView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.AuthorsEdit);
 
         int affected = await connection.ExecuteAsync(
             """
@@ -118,7 +126,8 @@ public sealed class AuthorCreationRepository
             }, tx);
 
         if (affected > 0)
-            await AuditWriter.WriteAsync(connection, tx, _session.Current, new AuditEvent(AuditModule.Authors, AuditAction.Updated, authorId));
+            await AuditWriter.WriteAsync(connection, tx, actor, new AuditEvent(AuditModule.Authors, AuditAction.Updated, authorId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.AuthorsEdit);
         await tx.CommitAsync();
         return affected > 0;
     }
@@ -127,11 +136,14 @@ public sealed class AuthorCreationRepository
         int authorId,
         bool isActive)
     {
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.AuthorsArchiveRestore);
         await using var connection =
             _factory.CreateConnection();
 
         await connection.OpenAsync();
         await using var tx = await connection.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(connection, tx, actor, RolePermission.AuthorsArchiveRestore, RolePermission.AuthorsView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.AuthorsArchiveRestore);
 
         int affected = await connection.ExecuteAsync(
             """
@@ -142,7 +154,8 @@ public sealed class AuthorCreationRepository
             new { authorId, isActive }, tx);
 
         if (affected > 0)
-            await AuditWriter.WriteAsync(connection, tx, _session.Current, new AuditEvent(AuditModule.Authors, (isActive ? AuditAction.Restored : AuditAction.Archived), authorId));
+            await AuditWriter.WriteAsync(connection, tx, actor, new AuditEvent(AuditModule.Authors, (isActive ? AuditAction.Restored : AuditAction.Archived), authorId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.AuthorsArchiveRestore);
         await tx.CommitAsync();
         return affected > 0;
     }
@@ -150,11 +163,14 @@ public sealed class AuthorCreationRepository
     public async Task<bool> DeleteIfUnusedAsync(
         int authorId)
     {
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.AuthorsDelete);
         await using var connection =
             _factory.CreateConnection();
 
         await connection.OpenAsync();
         await using var tx = await connection.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(connection, tx, actor, RolePermission.AuthorsDelete, RolePermission.AuthorsView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.AuthorsDelete);
 
         int affected = await connection.ExecuteAsync(
             """
@@ -170,7 +186,8 @@ public sealed class AuthorCreationRepository
             new { authorId }, tx);
 
         if (affected > 0)
-            await AuditWriter.WriteAsync(connection, tx, _session.Current, new AuditEvent(AuditModule.Authors, AuditAction.Deleted, authorId));
+            await AuditWriter.WriteAsync(connection, tx, actor, new AuditEvent(AuditModule.Authors, AuditAction.Deleted, authorId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.AuthorsDelete);
         await tx.CommitAsync();
         return affected > 0;
     }

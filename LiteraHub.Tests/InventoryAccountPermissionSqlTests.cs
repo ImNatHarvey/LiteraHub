@@ -142,6 +142,38 @@ public sealed class InventoryAccountPermissionSqlTests(ITestOutputHelper output)
                 await Revoke(RolePermission.StudentsView);
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.DeleteAsync(studentId));
                 await Grant(RolePermission.StudentsView);
+                // Catalog mutations also require live grants, independently of the UI.
+                var catalog = new BookRepository(factory, session);
+                var authors = new AuthorCreationRepository(factory, session);
+                var categories = new CategoryRepository(factory, session);
+                var categoryInput = new CategoryInput("Fixture Catalog Authorization", null);
+                var authorInput = new AuthorInput("Fixture", null, "Catalog Author", "Unknown");
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => categories.CreateAsync(categoryInput));
+                await Grant(RolePermission.CategoriesView);
+                await Grant(RolePermission.CategoriesAdd);
+                int categoryId = await categories.CreateAsync(categoryInput);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => categories.UpdateAsync(categoryId, categoryInput));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => categories.SetActiveAsync(categoryId, false));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => categories.DeleteIfUnusedAsync(categoryId));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => authors.CreateAsync(authorInput));
+                var bookInput = new BookInput("9780000000080", "Fixture Catalog Authorization", null, categoryId, good, 1, 1, null, Array.Empty<int>(), new[] { "Fixture Pending Author" });
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.CreateAsync(bookInput));
+                await Grant(RolePermission.AuthorsView);
+                await Grant(RolePermission.AuthorsAdd);
+                int authorId = await authors.CreateAsync(authorInput);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => authors.UpdateAsync(authorId, authorInput));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => authors.SetActiveAsync(authorId, false));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => authors.DeleteIfUnusedAsync(authorId));
+                int bookId = await catalog.CreateAsync(bookInput);
+                Assert.Equal(1, await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.Authors WHERE FirstName=N'Fixture Pending' AND LastName=N'Author';"));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.SetActiveAsync(bookId, false));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.DeleteIfUnusedAsync(bookId));
+                await Revoke(RolePermission.BooksEdit);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.UpdateAsync(bookId, bookInput));
+                await Grant(RolePermission.BooksEdit);
+                await Revoke(RolePermission.BooksView);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.CreateAsync(bookInput));
+                await Grant(RolePermission.BooksView);
                 // Revoke the real session while keeping the account and role active.
                 await Grant(RolePermission.RolesView);
                 await Grant(RolePermission.RolesAdd);
@@ -167,6 +199,10 @@ public sealed class InventoryAccountPermissionSqlTests(ITestOutputHelper output)
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.DeleteAsync(studentId));
                 Assert.Equal("Allowed", await db.QuerySingleAsync<string>("SELECT FirstName FROM dbo.Students WHERE StudentId=@studentId;", new { studentId }));
                 Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.Students WHERE StudentNo=N'STU-998876544';"));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.UpdateAsync(bookId, bookInput));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => authors.CreateAsync(authorInput));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => categories.CreateAsync(categoryInput));
+                Assert.Equal("Fixture Catalog Authorization", await db.QuerySingleAsync<string>("SELECT Title FROM dbo.Books WHERE BookId=@bookId;", new { bookId }));
                 // A newly authenticated session with the updated version can use live grants.
                 session.SignIn(actor with { SessionVersion = version + 1 });
                 Assert.True(permissions.Can(RolePermission.BooksView));

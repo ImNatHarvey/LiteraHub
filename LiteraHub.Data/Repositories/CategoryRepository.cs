@@ -2,6 +2,7 @@
 using Dapper;
 using LiteraHub.Core.Interfaces;
 using LiteraHub.Core.Models;
+using LiteraHub.Core.Security;
 
 namespace LiteraHub.Data.Repositories;
 
@@ -66,9 +67,12 @@ public sealed class CategoryRepository : ICategoryRepository
     {
         ArgumentNullException.ThrowIfNull(input);
 
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.CategoriesAdd);
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.CategoriesAdd, RolePermission.CategoriesView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.CategoriesAdd);
 
         const string sql = """
             INSERT INTO dbo.Categories
@@ -85,7 +89,8 @@ public sealed class CategoryRepository : ICategoryRepository
                 input.Name,
                 input.Description
             }, tx);
-        await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Categories, AuditAction.Created, createdId));
+        await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Categories, AuditAction.Created, createdId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.CategoriesAdd);
         await tx.CommitAsync();
         return createdId;
     }
@@ -96,9 +101,12 @@ public sealed class CategoryRepository : ICategoryRepository
     {
         ArgumentNullException.ThrowIfNull(input);
 
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.CategoriesEdit);
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.CategoriesEdit, RolePermission.CategoriesView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.CategoriesEdit);
 
         const string sql = """
             UPDATE dbo.Categories
@@ -118,7 +126,8 @@ public sealed class CategoryRepository : ICategoryRepository
             }, tx);
 
         if (affectedRows > 0)
-            await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Categories, AuditAction.Updated, categoryId));
+            await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Categories, AuditAction.Updated, categoryId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.CategoriesEdit);
         await tx.CommitAsync();
         return affectedRows > 0;
     }
@@ -127,9 +136,12 @@ public sealed class CategoryRepository : ICategoryRepository
         int categoryId,
         bool isActive)
     {
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.CategoriesArchiveRestore);
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.CategoriesArchiveRestore, RolePermission.CategoriesView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.CategoriesArchiveRestore);
 
         const string sql = """
             UPDATE dbo.Categories
@@ -146,7 +158,8 @@ public sealed class CategoryRepository : ICategoryRepository
             }, tx);
 
         if (affectedRows > 0)
-            await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Categories, (isActive ? AuditAction.Restored : AuditAction.Archived), categoryId));
+            await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Categories, (isActive ? AuditAction.Restored : AuditAction.Archived), categoryId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.CategoriesArchiveRestore);
         await tx.CommitAsync();
         return affectedRows > 0;
     }
@@ -157,9 +170,12 @@ public sealed class CategoryRepository : ICategoryRepository
         if (categoryId <= 0)
             return false;
 
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.CategoriesDelete);
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.CategoriesDelete, RolePermission.CategoriesView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.CategoriesDelete);
 
         // The FK constraint remains the final protection
         // against concurrent references.
@@ -185,7 +201,8 @@ public sealed class CategoryRepository : ICategoryRepository
             new { CategoryId = categoryId }, tx);
 
         if (affectedRows > 0)
-            await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Categories, AuditAction.Deleted, categoryId));
+            await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Categories, AuditAction.Deleted, categoryId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.CategoriesDelete);
         await tx.CommitAsync();
         return affectedRows > 0;
     }

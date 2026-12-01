@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Dapper;
 using LiteraHub.Core.Interfaces;
 using LiteraHub.Core.Models;
+using LiteraHub.Core.Security;
 
 namespace LiteraHub.Data.Repositories;
 
@@ -177,13 +178,19 @@ public sealed class BookRepository : IBookRepository
     {
         ArgumentNullException.ThrowIfNull(input);
 
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.BooksAdd);
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.BooksAdd, RolePermission.BooksView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.BooksAdd);
 
         try
         {
-            var resolvedAuthors = await ResolveAuthorsAsync(conn, tx, input);
+            if ((input.PendingAuthorNames?.Count ?? 0) > 0)
+                await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.AuthorsAdd, RolePermission.AuthorsView);
+            if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.BooksAdd);
+            var resolvedAuthors = await ResolveAuthorsAsync(conn, tx, input, actor);
 
             const string sql = """
                 INSERT INTO dbo.Books
@@ -200,12 +207,13 @@ public sealed class BookRepository : IBookRepository
             int id = await conn.QuerySingleAsync<int>(
                 sql, input, tx);
 
-            await BookCopyInventory.InitializeAsync(conn, tx, id, legacy: false, actorUserId: _session.Current?.UserId);
+            await BookCopyInventory.InitializeAsync(conn, tx, id, legacy: false, actorUserId: actor.UserId);
             await InsertAuthorsAsync(
                 conn, tx, id, resolvedAuthors);
             await ReplaceCategoriesAsync(conn, tx, id, input);
 
-            await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Books, AuditAction.Created, id));
+            await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Books, AuditAction.Created, id));
+            if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.BooksAdd);
             await tx.CommitAsync();
             return id;
         }
@@ -221,13 +229,19 @@ public sealed class BookRepository : IBookRepository
     {
         ArgumentNullException.ThrowIfNull(input);
 
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.BooksEdit);
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.BooksEdit, RolePermission.BooksView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.BooksEdit);
 
         try
         {
-            var resolvedAuthors = await ResolveAuthorsAsync(conn, tx, input);
+            if ((input.PendingAuthorNames?.Count ?? 0) > 0)
+                await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.AuthorsAdd, RolePermission.AuthorsView);
+            if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.BooksEdit);
+            var resolvedAuthors = await ResolveAuthorsAsync(conn, tx, input, actor);
 
             // Lock the book row until the transaction completes.
             // Existing borrowed copies cannot be silently erased.
@@ -267,7 +281,7 @@ public sealed class BookRepository : IBookRepository
                 input.AvailableCopies > input.TotalCopies - committed)
                 throw new InvalidOperationException("Copy counts conflict with active loans or reservations.");
             await BookCopyInventory.ApplyCatalogEditAsync(conn, tx, bookId, input, current.TotalCopies, current.AvailableCopies, current.StatusId,
-                _session.Current?.UserId ?? throw new UnauthorizedAccessException("Sign in first."));
+                actor.UserId);
 
             int affected = await conn.ExecuteAsync(
                 """
@@ -310,7 +324,8 @@ public sealed class BookRepository : IBookRepository
                 conn, tx, bookId, resolvedAuthors);
             await ReplaceCategoriesAsync(conn, tx, bookId, input);
 
-            await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Books, AuditAction.Updated, bookId));
+            await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Books, AuditAction.Updated, bookId));
+            if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.BooksEdit);
             await tx.CommitAsync();
             return true;
         }
@@ -324,9 +339,12 @@ public sealed class BookRepository : IBookRepository
     public async Task<bool> SetActiveAsync(
         int bookId, bool isActive)
     {
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.BooksArchiveRestore);
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.BooksArchiveRestore, RolePermission.BooksView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.BooksArchiveRestore);
 
         if (!isActive)
         {
@@ -344,16 +362,20 @@ public sealed class BookRepository : IBookRepository
             new { BookId = bookId, IsActive = isActive }, tx);
 
         if (affected > 0)
-            await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Books, (isActive ? AuditAction.Restored : AuditAction.Archived), bookId));
+            await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Books, (isActive ? AuditAction.Restored : AuditAction.Archived), bookId));
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.BooksArchiveRestore);
         await tx.CommitAsync();
         return affected > 0;
     }
 
     public async Task<bool> DeleteIfUnusedAsync(int bookId)
     {
+        var actor = _session.Current ?? throw new RolePermissionDeniedException(RolePermission.BooksDelete);
         await using var conn = _factory.CreateConnection();
         await conn.OpenAsync();
         await using var tx = await conn.BeginTransactionAsync();
+        await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.BooksDelete, RolePermission.BooksView);
+        if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.BooksDelete);
 
         try
         {
@@ -411,8 +433,14 @@ public sealed class BookRepository : IBookRepository
                 """,
                 new { BookId = bookId }, tx);
 
+            if (affected == 0)
+            {
+                await tx.RollbackAsync();
+                return false;
+            }
             if (affected > 0)
-                await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Books, AuditAction.Deleted, bookId));
+                await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Books, AuditAction.Deleted, bookId));
+            if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.BooksDelete);
             await tx.CommitAsync();
             return affected > 0;
         }
@@ -426,7 +454,7 @@ public sealed class BookRepository : IBookRepository
     private async Task<int[]> ResolveAuthorsAsync(
         System.Data.Common.DbConnection conn,
         System.Data.Common.DbTransaction tx,
-        BookInput input)
+        BookInput input, UserSession actor)
     {
         var ids = input.AuthorIds.Distinct().ToList();
         var pending = input.PendingAuthorNames ?? Array.Empty<string>();
@@ -490,7 +518,7 @@ public sealed class BookRepository : IBookRepository
                     VALUES (@First, NULL, @Last, N'Unknown', NULL, 1);
                     """,
                     new { First = first, Last = last }, tx);
-                await AuditWriter.WriteAsync(conn, tx, _session.Current, new AuditEvent(AuditModule.Authors, AuditAction.Created, id));
+                await AuditWriter.WriteAsync(conn, tx, actor, new AuditEvent(AuditModule.Authors, AuditAction.Created, id));
             }
             ids.Add(id);
         }
@@ -552,7 +580,7 @@ public sealed class BookRepository : IBookRepository
         int count = await conn.ExecuteScalarAsync<int>(
             """
             SELECT COUNT(*)
-            FROM dbo.Authors
+            FROM dbo.Authors WITH (HOLDLOCK)
             WHERE AuthorId IN @Ids
               AND IsActive = 1;
             """,
