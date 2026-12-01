@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 using FontAwesome.Sharp;
 using LiteraHub.Core.Interfaces;
 using LiteraHub.Core.Models;
@@ -76,14 +76,7 @@ internal sealed class CopyInventoryPage : ThemedUserControl
             else if (!string.IsNullOrWhiteSpace(_search.Text)) _search.Text = string.Empty;
             else _filter.ClearFilters();
         };
-        var pagination = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
-        pagination.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        pagination.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); pagination.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-        var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
-        right.Controls.AddRange(new Control[] { _next, _pageLabel, _prev, _size, _rowsLabel });
-        foreach (Control control in right.Controls) control.Margin = new Padding(4, 8, 0, 0);
-        _count.Margin = Padding.Empty; _count.Padding = Padding.Empty;
-        pagination.Controls.Add(_count, 0, 0); pagination.Controls.Add(right, 1, 0); _list.Controls.Add(pagination, 0, 5); Controls.Add(_list);
+        var pagination = ThemedPaginationFooter.Create(_count, _prev, _next, _pageLabel, _size, _rowsLabel); _list.Controls.Add(pagination, 0, 5); Controls.Add(_list);
         AddColumn(nameof(PhysicalBookCopy.CopyNumber), "Copy ID", 25, 120);
         AddColumn(nameof(PhysicalBookCopy.Condition), "Condition", 20, 90);
         AddColumn(nameof(PhysicalBookCopy.Eligibility), "Eligibility", 20, 100);
@@ -124,7 +117,7 @@ internal sealed class CopyInventoryPage : ThemedUserControl
         _sort.Configure(new[] { "Copy ID ↑", "Copy ID ↓", "Condition A–Z", "Status A–Z" }, () => _sortIndex, i => { _sortIndex = i; Changed(); });
         _search.TextChanged += (_, _) => Changed(); _filter.SelectionChanged += (_, _) => Changed(); _size.SelectedIndexChanged += (_, _) => Changed();
         _prev.Click += (_, _) => { if (_page > 1) { _page--; RenderRows(); } }; _next.Click += (_, _) => { _page++; RenderRows(); };
-        void InstallToolbar() { bool compact = ClientSize.Width < 590; CatalogToolbarChrome.Install(_list, toolbar, _status, _search, _filter, _add, _sort, _chips, compact, true); toolbar.ColumnStyles[3].Width = CanAdd ? (compact ? 44 : 160) : 0; _add.Text = compact ? "" : "Add Copy"; pagination.ColumnStyles[1].Width = compact ? 245 : 300; }
+        void InstallToolbar() { bool compact = ClientSize.Width < 590; CatalogToolbarChrome.Install(_list, toolbar, _status, _search, _filter, _add, _sort, _chips, compact, true); toolbar.ColumnStyles[3].Width = CanAdd ? (compact ? 44 : 160) : 0; _add.Text = compact ? "" : "Add Copy"; pagination.SetCompact(compact); }
         InstallToolbar(); bool wasCompact = ClientSize.Width < 590; Resize += (_, _) => { bool compact = ClientSize.Width < 590; if (compact != wasCompact) { wasCompact = compact; InstallToolbar(); } };
         _tips.SetToolTip(_filter, "Filter");
         _add.Click += async (_, _) => await OpenInspectionAsync(null);
@@ -202,7 +195,7 @@ internal sealed class CopyInventoryPage : ThemedUserControl
         matches = _sortIndex switch { 1 => matches.OrderByDescending(x => x.CopyId), 2 => matches.OrderBy(x => x.Condition).ThenBy(x => x.CopyId), 3 => matches.OrderBy(x => x.State).ThenBy(x => x.CopyId), _ => matches.OrderBy(x => x.CopyId) };
         var rows = matches.ToList(); int pages = Math.Max(1, (rows.Count + PageSize - 1) / PageSize); _page = Math.Clamp(_page, 1, pages);
         _grid.DataSource = rows.Skip((_page - 1) * PageSize).Take(PageSize).ToList(); _grid.ClearRowSelection();
-        _count.Text = rows.Count == 0 ? "Showing 0–0 of 0" : $"Showing {(_page - 1) * PageSize + 1}–{Math.Min(_page * PageSize, rows.Count)} of {rows.Count}";
+        _count.Text = ThemedPaginationFooter.CountText(rows.Count, _page, PageSize);
         _status.Text = $"{rows.Count} of {_copies.Count} copy records match. Unavailable / maintenance: {_copies.Count(x => x.State is "Unavailable" or "Maintenance")}; retired: {_copies.Count(x => x.State == "Retired")}.";
         bool showEmpty = _loadFailed || (_hasLoadedCopies && rows.Count == 0);
         _grid.Visible = !showEmpty;

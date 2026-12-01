@@ -1,4 +1,4 @@
-using FontAwesome.Sharp;
+﻿using FontAwesome.Sharp;
 using LiteraHub.Data.Repositories;
 using LiteraHub.WinForms.Controls;
 using LiteraHub.WinForms.Forms;
@@ -46,10 +46,7 @@ internal sealed class StaffNotificationsPage : ThemedUserControl
         var toolbar=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=4,RowCount=1,Margin=Padding.Empty};_list.Controls.Add(toolbar,0,2);_list.Controls.Add(_status,0,3);
         CatalogToolbarChrome.Install(_list,toolbar,_status,_search,_filter,_all,_sort,_chips,false,true);toolbar.ColumnStyles[3].Width=160;
         var results=new Panel{Dock=DockStyle.Fill,Margin=Padding.Empty};results.Controls.Add(_grid);results.Controls.Add(_empty);_empty.Visible=false;_list.Controls.Add(results,0,4);
-        var paging=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=Padding.Empty,Padding=new Padding(0,12,0,0)};
-        paging.RowStyles.Add(new RowStyle(SizeType.Percent,100));paging.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,300));
-        var right=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Margin=Padding.Empty};right.Controls.AddRange(new Control[]{_next,_pageLabel,_prev,_size,_rowsLabel});foreach(Control c in right.Controls)c.Margin=new Padding(4,8,0,0);
-        paging.Controls.Add(_count,0,0);paging.Controls.Add(right,1,0);_list.Controls.Add(paging,0,5);Controls.Add(_list);
+        var paging = ThemedPaginationFooter.Create(_count, _prev, _next, _pageLabel, _size, _rowsLabel);_list.Controls.Add(paging,0,5);Controls.Add(_list);
         foreach(var (name,min,weight) in new[]{("Alert",180,230),("Reference",100,100),("Received",155,170),("State",110,110),("Status",90,90),("Actions",55,55)})
         {
             var c=new DataGridViewTextBoxColumn{Name=name,HeaderText=name=="Actions"?"":name,MinimumWidth=min,FillWeight=weight,SortMode=DataGridViewColumnSortMode.NotSortable};
@@ -81,7 +78,7 @@ internal sealed class StaffNotificationsPage : ThemedUserControl
             if(IsDisposed||Disposing||_pending)return;
             _grid.Rows.Clear();foreach(var row in result.Rows){int i=_grid.Rows.Add(StaffNotificationRepository.Label(row.Kind),"#"+row.EntityId,DateTime.SpecifyKind(row.CreatedAt,DateTimeKind.Utc).ToLocalTime().ToString("MMM dd, yyyy HH:mm"),row.ResolvedAt.HasValue?"Resolved":"Active",row.ReadAt.HasValue?"Read":"Unread","›");_grid.Rows[i].Tag=row;}
             _grid.ClearRowSelection();_status.Text=result.Total==0?"No matching records.":$"{result.Total:N0} matching notifications.";
-            int start=(_page-1)*PageSize;_count.Text=$"Showing {(result.Total==0?0:start+1)}–{Math.Min(start+PageSize,result.Total)} of {result.Total}";_pageLabel.Text=$"{_page} / {PageCount}";
+            _count.Text = ThemedPaginationFooter.CountText(result.Total, _page, PageSize);_pageLabel.Text=$"{_page} / {PageCount}";
             var chips=new List<(string,Action)>();if(_filter.StatusIndex>0)chips.Add(("Status: "+_filter.StatusOptions[_filter.StatusIndex],_filter.ClearStatus));CatalogToolbarChrome.ShowChips(_list,_chips,chips,_filter.ClearFilters);
             _empty.Visible=result.Total==0;if(_empty.Visible){_empty.Configure(_search.Text.Length>0?CatalogEmptyKind.NoSearchResults:CatalogEmptyKind.NoFilterResults,false,"notification","notifications","alert or reference");_empty.BringToFront();}
             _all.Enabled=result.Unread>0;_prev.Enabled=_page>1;_next.Enabled=_page<PageCount;

@@ -1,4 +1,4 @@
-
+﻿
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -97,7 +97,7 @@ public sealed class CategoriesPage : ThemedUserControl
         Margin = Padding.Empty
     };
 
-    private readonly TableLayoutPanel _pagination = new()
+    private readonly ThemedPaginationFooter _pagination = new()
     {
         Dock = DockStyle.Fill,
         ColumnCount = 2,
@@ -379,29 +379,7 @@ public sealed class CategoriesPage : ThemedUserControl
         _toolbar.RowStyles.Add(
             new RowStyle(SizeType.Percent, 100));
 
-        _pagination.ColumnStyles.Add(
-            new ColumnStyle(SizeType.Percent, 100));
-
-        _pagination.ColumnStyles.Add(
-            new ColumnStyle(SizeType.Absolute, 300));
-
-        _pagination.RowStyles.Add(
-            new RowStyle(SizeType.Percent, 100));
-
-        _previous.Margin = new Padding(4, 8, 0, 0);
-        _next.Margin = new Padding(4, 8, 0, 0);
-        _pageNumber.Margin = new Padding(4, 8, 0, 0);
-        _rowsLabel.Margin = new Padding(4, 8, 0, 0);
-        _pageSizeFilter.Margin = new Padding(4, 8, 0, 0);
-
-        _pageControls.Controls.Add(_next);
-        _pageControls.Controls.Add(_pageNumber);
-        _pageControls.Controls.Add(_previous);
-        _pageControls.Controls.Add(_pageSizeFilter);
-        _pageControls.Controls.Add(_rowsLabel);
-
-        _pagination.Controls.Add(_pageInfo, 0, 0);
-        _pagination.Controls.Add(_pageControls, 1, 0);
+        _pagination.Attach(_pageInfo, _previous, _next, _pageNumber, _pageSizeFilter, _rowsLabel, _pageControls);
 
         _layout.Controls.Add(_heading, 0, 0);
         _layout.RowStyles.Insert(1, new RowStyle(SizeType.Absolute, ModuleSummaryCardStrip.PreferredRowHeight));
@@ -570,16 +548,7 @@ public sealed class CategoriesPage : ThemedUserControl
             : $"{_filteredCount} of " +
               $"{_allCategories.Count} categories match.";
 
-        int start = _filteredCount == 0
-            ? 0
-            : (_page - 1) * _pageSize + 1;
-
-        int end = Math.Min(
-            _page * _pageSize,
-            _filteredCount);
-
-        _pageInfo.Text =
-            $"Showing {start}–{end} of {_filteredCount}";
+        _pageInfo.Text = ThemedPaginationFooter.CountText(_filteredCount, _page, _pageSize);
 
         UpdatePaginationButtons();
     }
@@ -827,8 +796,7 @@ public sealed class CategoriesPage : ThemedUserControl
                 _grid.Columns["Actions"]!.Width = 55;
             }
 
-            _pagination.ColumnStyles[1].Width =
-                compact ? 245 : 300;
+            _pagination.SetCompact(compact);
 
             _pageInfo.Font = compact
                 ? Theme.Caption

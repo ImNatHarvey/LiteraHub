@@ -86,9 +86,9 @@ public sealed class DetailsActionFooter : Panel
                 return;
             }
 
-            const int gap = 8;
-            const int height = 40;
-            const int top = 8;
+            const int gap = Space.S;
+            const int height = UiMetrics.ActionHeight;
+            const int top = Space.S;
             int actionWidth = UseStudentSizing && width < 690
                 ? Math.Max(70, (width - 2 * gap) / 3)
                 : Math.Min(210, Math.Max(110,
@@ -118,8 +118,8 @@ public sealed class DetailsActionFooter : Panel
             _cancel is null || _newRecord is null)
             return;
 
-        const int gap = 8;
-        const int height = 40;
+        const int gap = Space.S;
+        const int height = UiMetrics.ActionHeight;
         bool portrait = fullWidth < 700;
         bool showCancel = _showCancel?.Invoke() ?? false;
         int actionY = portrait && showCancel ? 54 : 8;

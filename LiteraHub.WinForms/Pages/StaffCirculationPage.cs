@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 using System.Globalization;
 using FontAwesome.Sharp;
 using LiteraHub.Core.Interfaces;
@@ -74,11 +74,7 @@ internal sealed class StaffCirculationPage : ThemedUserControl
         _reload.TextOnly = false; _reload.IconChar = IconChar.SyncAlt; _reload.IconSize = 16; _reload.AccessibleName = "Reload circulation records";
         catalog.Controls.Add(_summary, 0, 1); catalog.Controls.Add(toolbar, 0, 2); catalog.Controls.Add(_status, 0, 3);
         _results.Controls.Add(_grid); _results.Controls.Add(_empty); _empty.BringToFront(); catalog.Controls.Add(_results, 0, 4);
-        var paging = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
-        paging.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); paging.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-        var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
-        right.Controls.AddRange(new Control[] { _next, _pageLabel, _prev, _size, _rowsLabel }); foreach (Control control in right.Controls) control.Margin = new Padding(4, 8, 0, 0);
-        paging.Controls.Add(_count, 0, 0); paging.Controls.Add(right, 1, 0); catalog.Controls.Add(paging, 0, 5);
+        var paging = ThemedPaginationFooter.Create(_count, _prev, _next, _pageLabel, _size, _rowsLabel); catalog.Controls.Add(paging, 0, 5);
         _list.RowCount = 3; _list.RowStyles.Clear(); _list.RowStyles.Add(new RowStyle(SizeType.Absolute, 98)); _list.RowStyles.Add(new RowStyle(SizeType.Absolute, 56)); _list.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _list.Controls.Add(_header, 0, 0); _list.Controls.Add(tabs, 0, 1); _list.Controls.Add(catalog, 0, 2); Controls.Add(_list);
         void Toolbar() { bool compact = ClientSize.Width < 590; CatalogToolbarChrome.Install(catalog, toolbar, _status, _search, _filter, _reload, _sort, _chips, compact, true); toolbar.ColumnStyles[3].Width = compact ? 38 : 48; }
@@ -152,7 +148,7 @@ internal sealed class StaffCirculationPage : ThemedUserControl
         var sorted = (_sortIndex switch { 1 => filtered.OrderBy(r => r.Date).ThenBy(r => r.Id), 2 => filtered.OrderBy(r => r.Title).ThenBy(r => r.Id), 3 => filtered.OrderBy(r => r.Student).ThenBy(r => r.Id), _ => filtered.OrderByDescending(r => r.Date).ThenByDescending(r => r.Id) }).ToList();
         int total = sorted.Count, pages = Math.Max(1, (total + PageSize - 1) / PageSize); _page = Math.Clamp(_page, 1, pages); _grid.DataSource = sorted.Skip((_page - 1) * PageSize).Take(PageSize).ToList();
         _summary.SetValues(_rows.Count, _rows.Count(r => r.Status == PrimaryStatus), _rows.Count(r => r.Status == SecondaryStatus)); _summary.SetSelected(selected == "All" ? 0 : selected == PrimaryStatus ? 1 : selected == SecondaryStatus ? 2 : -1);
-        _status.Text = total == 0 ? "No matching records." : $"{total} of {_rows.Count} records match."; _count.Text = $"Showing {(total == 0 ? 0 : (_page - 1) * PageSize + 1)}–{Math.Min(total, _page * PageSize)} of {total}"; _pageLabel.Text = $"{_page} / {pages}";
+        _status.Text = total == 0 ? "No matching records." : $"{total} of {_rows.Count} records match."; _count.Text = ThemedPaginationFooter.CountText(total, _page, PageSize); _pageLabel.Text = $"{_page} / {pages}";
         var chips = new List<(string Text, Action Remove)>(); if (selected != "All") chips.Add(("Status: " + selected, _filter.ClearFilters));
         CatalogToolbarChrome.ShowChips((TableLayoutPanel)_summary.Parent!, _chips, chips, _filter.ClearFilters);
         _empty.Visible = total == 0; if (total == 0) { _empty.Configure(_rows.Count == 0 ? CatalogEmptyKind.NoRecords : q.Length > 0 ? CatalogEmptyKind.NoSearchResults : CatalogEmptyKind.NoFilterResults, false, "record", "records", "ID, student, book or status"); _empty.BringToFront(); }

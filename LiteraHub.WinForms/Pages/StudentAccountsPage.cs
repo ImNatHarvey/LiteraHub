@@ -52,10 +52,13 @@ public sealed class StudentAccountsPage : ThemedUserControl
     private int _sortIndex;
     private readonly ModuleSummaryCardStrip _summary = new();
     private readonly ThemedDataGridView _grid = new() { Dock = DockStyle.Fill, ReadOnlyDisplayMode = false, Margin = Padding.Empty };
+    private readonly Panel _results = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly CatalogEmptyState _empty = new();
+    private bool _loadFailed;
     private readonly ThemedSearchBox _search = new() { Dock = DockStyle.Fill, Placeholder = "Search student ID, name, username or status...", Margin = new Padding(0, 4, 8, 4) };
     private readonly TableLayoutPanel _layout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(Space.L), Margin = Padding.Empty };
     private readonly TableLayoutPanel _toolbar = new() { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
-    private readonly TableLayoutPanel _pagination = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
+    private readonly ThemedPaginationFooter _pagination = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
     private readonly FlowLayoutPanel _paging = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
     private readonly ThemedFilterDropdown _pageSize = new(new[] { "10", "25", "50", "100" }) { Size = new Size(68, 32) };
     private readonly Label _rowsLabel = new() { Text = "Rows:", AutoSize = false, Size = new Size(42, 32), TextAlign = ContentAlignment.MiddleCenter };
@@ -82,14 +85,16 @@ public sealed class StudentAccountsPage : ThemedUserControl
             _layout.RowStyles.Add(h == 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, h));
         _titleHost.Controls.Add(_title); _titleHost.Controls.Add(_back); _back.BringToFront();
         _layout.Controls.Add(_titleHost, 0, 0); _layout.Controls.Add(_summary, 0, 1);
-        _layout.Controls.Add(_toolbar, 0, 2); _layout.Controls.Add(_status, 0, 3); _layout.Controls.Add(_grid, 0, 4);
-        _pagination.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _pagination.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-        _pagination.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _pagination.Controls.Add(_count, 0, 0); _pagination.Controls.Add(_paging, 1, 0);
-        _paging.Controls.AddRange(new Control[] { _next, _pageNumber, _prev, _pageSize, _rowsLabel });
-        foreach (Control child in _paging.Controls) child.Margin = new Padding(4, 8, 0, 0);
-        _prev.Size = _next.Size = new Size(36, 32);
+        _layout.Controls.Add(_toolbar, 0, 2); _layout.Controls.Add(_status, 0, 3); _results.Controls.Add(_grid); _results.Controls.Add(_empty); _empty.Visible = false;
+        _layout.Controls.Add(_results, 0, 4);
+        _empty.ActionRequested += async (_, _) =>
+        {
+            if (_busy) return;
+            if (_loadFailed) await ReloadAsync();
+            else if (!string.IsNullOrWhiteSpace(_search.Text)) _search.Text = "";
+            else _filter.ClearFilters();
+        };
+        _pagination.Attach(_count, _prev, _next, _pageNumber, _pageSize, _rowsLabel, _paging);
         _layout.Controls.Add(_pagination, 0, 5); Controls.Add(_layout);
         _refresh.Dock = DockStyle.Fill; _refresh.Margin = new Padding(0, 4, 0, 4);
         _refreshTip.SetToolTip(_refresh, "Refresh");
@@ -176,7 +181,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
         _refresh.Text = "";
         _refresh.AccessibleName = "Refresh student accounts";
         _title.Font = compact ? Theme.BodyStrong : Theme.Title;
-        _count.Font = compact ? Theme.Caption : Theme.Body;
+        _pagination.SetCompact(compact);
     }
     private void ConfigureColumns()
     {
@@ -203,7 +208,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
     private async Task ReloadAsync()
     {
         if (_busy) return;
-        _busy = true; _loaded = false; _summary.SetLoading(); _status.Text = "Loading student accounts…"; RefreshActions();
+        _busy = true; _loaded = false; _loadFailed = false; _empty.Visible = false; _summary.SetLoading(); _status.Text = "Loading student accounts…"; RefreshActions();
         try
         {
             _permissions.Demand(RolePermission.StudentsManageAccounts);
@@ -228,7 +233,18 @@ public sealed class StudentAccountsPage : ThemedUserControl
             _loaded = true;
             _summary.SetValues(accounts.Count, accounts.Count(x => StatusIndex(x) == 1), accounts.Count(x => StatusIndex(x) == 2), accounts.Count(x => StatusIndex(x) == 3));
         }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); if (!IsDisposed) { _grid.DataSource = null; _summary.SetUnavailable(); _status.Text = "Unable to load accounts. Select Refresh to retry."; } }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine(ex.GetType().Name);
+            if (!IsDisposed)
+            {
+                _loadFailed = true; _grid.DataSource = null; _summary.SetUnavailable();
+                _status.Text = "Unable to load accounts. Select Retry or Refresh.";
+                _count.Text = "Showing —"; _pageNumber.Text = "—";
+                _empty.Configure(CatalogEmptyKind.LoadFailed, false, "student account", "student accounts");
+                _empty.Visible = true; _empty.BringToFront();
+            }
+        }
         finally { _busy = false; if (!IsDisposed) { if (_loaded) Render(); else RefreshActions(); } }
     }
     private StudentRegistrationRow[] History(StudentAccountRow row) => _history.TryGetValue(row.StudentId, out var history) ? history : Array.Empty<StudentRegistrationRow>();
@@ -278,8 +294,16 @@ public sealed class StudentAccountsPage : ThemedUserControl
         _rendering = true;
         try { _grid.DataSource = sorted.ThenBy(x => x.StudentId).Skip((_page - 1) * PageSize).Take(PageSize).ToList(); _grid.ClearRowSelection(); }
         finally { _rendering = false; }
-        _status.Text = _studentCount == _allAccounts.Count ? $"{total} of {_allAccounts.Count} students match." : $"{total} of {_allAccounts.Count} records match.";
-        _count.Text = total == 0 ? "Showing 0 records" : $"Showing {(_page - 1) * PageSize + 1}–{Math.Min(total, _page * PageSize)} of {total}";
+        _status.Text = total == 0 ? "No matching records." : _studentCount == _allAccounts.Count ? $"{total} of {_allAccounts.Count} students match." : $"{total} of {_allAccounts.Count} records match.";
+        if (total == 0)
+        {
+            var kind = _allAccounts.Count == 0 ? CatalogEmptyKind.NoRecords : q.Length > 0
+                ? CatalogEmptyKind.NoSearchResults : CatalogEmptyKind.NoFilterResults;
+            _empty.Configure(kind, false, "student account", "student accounts", "student ID, name, username or status");
+            _empty.Visible = true; _empty.BringToFront();
+        }
+        else _empty.Visible = false;
+        _count.Text = ThemedPaginationFooter.CountText(total, _page, PageSize);
         _pageNumber.Text = $"{_page} / {pages}"; _prev.Enabled = _page > 1; _next.Enabled = _page < pages;
         _summary.SetSelected(_filter.StatusIndex <= 3 ? _filter.StatusIndex : -1);
         var chips = new List<(string Text, Action Remove)>();
@@ -588,7 +612,7 @@ public sealed class StudentAccountsPage : ThemedUserControl
     protected override void ApplyTheme()
     {
         base.ApplyTheme(); var c = Theme.Colors;
-        foreach (var p in new Control[] { _layout, _toolbar, _paging, _pagination, _details, _detailBody, _titleHost }) p.BackColor = c.Background;
+        foreach (var p in new Control[] { _layout, _toolbar, _paging, _pagination, _results, _details, _detailBody, _titleHost }) p.BackColor = c.Background;
         _title.Font = _compactToolbar == true ? Theme.BodyStrong : Theme.Title; _title.ForeColor = c.Text;
         _rowsLabel.Font = Theme.Caption; _rowsLabel.ForeColor = c.TextMuted;
         _historyBody.BackColor = c.Surface;

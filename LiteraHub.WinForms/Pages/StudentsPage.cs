@@ -1,4 +1,4 @@
-using FontAwesome.Sharp;
+﻿using FontAwesome.Sharp;
 using System.Collections.Generic;
 using System.Drawing.Drawing2D;
 using LiteraHub.Core.Interfaces;
@@ -36,7 +36,7 @@ public sealed class StudentsPage : ThemedUserControl
     private readonly ThemedDataGridView _grid = new() { Dock = DockStyle.Fill, Margin = Padding.Empty, ReadOnlyDisplayMode = true };
     private readonly Panel _resultsHost = new() { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = Padding.Empty };
     private readonly CatalogEmptyState _emptyState = new();
-    private readonly TableLayoutPanel _pagination = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
+    private readonly ThemedPaginationFooter _pagination = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
     private readonly Label _pageInfo = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
     private readonly FlowLayoutPanel _pageControls = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
     private readonly Button _previous = new() { Text = "‹", Size = new Size(36, 32), FlatStyle = FlatStyle.Flat };
@@ -71,15 +71,7 @@ public sealed class StudentsPage : ThemedUserControl
         _toolbar.Controls.Add(_search, 0, 0);
         _toolbar.Controls.Add(_filter, 1, 0);
         _toolbar.Controls.Add(_add, 2, 0);
-        _pagination.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _pagination.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-        _pagination.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _pageControls.Margin = Padding.Empty;
-        _pageControls.Padding = Padding.Empty;
-        _pageControls.Controls.AddRange(new Control[] { _next, _pageNumber, _previous, _pageSize, _rowsLabel });
-        foreach (Control control in _pageControls.Controls) control.Margin = new Padding(4, 8, 0, 0);
-        _pagination.Controls.Add(_pageInfo, 0, 0);
-        _pagination.Controls.Add(_pageControls, 1, 0);
+        _pagination.Attach(_pageInfo, _previous, _next, _pageNumber, _pageSize, _rowsLabel, _pageControls);
         _titleRow.Controls.Add(_heading); _titleRow.Controls.Add(_manageAccounts); _manageAccounts.BringToFront();
         _manageAccounts.Visible = _studentAccounts is not null && _permissions.Can(RolePermission.StudentsManageAccounts);
         _manageAccounts.Click += (_, _) => OpenAccounts();
@@ -295,7 +287,7 @@ public sealed class StudentsPage : ThemedUserControl
         _status.Text = _filtered.Count == 0
             ? (_all.Count == 0 ? "The catalog has no students yet." : "No matching students.")
             : $"{_filtered.Count} of {_all.Count} students match.";
-        _pageInfo.Text = _filtered.Count == 0 ? "Showing 0 students" : $"Showing {(_page - 1) * _size + 1}–{Math.Min(_page * _size, _filtered.Count)} of {_filtered.Count}";
+        _pageInfo.Text = ThemedPaginationFooter.CountText(_filtered.Count, _page, _size);
         _pageNumber.Text = $"{_page} / {pages}";
         _previous.Enabled = _page > 1;
         _next.Enabled = _page < pages;
@@ -459,7 +451,7 @@ public sealed class StudentsPage : ThemedUserControl
         _toolbar.ColumnStyles[2].Width = compact ? 44 : 160;
         _add.Text = compact ? "+" : "+ Add Student";
         _add.Font = compact ? new Font("Segoe UI", 18f) : Theme.BodyStrong;
-        _pagination.ColumnStyles[1].Width = compact ? 245 : 300;
+        _pagination.SetCompact(compact);
         _heading.Font = compact ? Theme.BodyStrong : Theme.Title;
         _pageInfo.Font = compact ? Theme.Caption : Theme.Body;
         _grid.AutoSizeColumnsMode = compact ? DataGridViewAutoSizeColumnsMode.None : DataGridViewAutoSizeColumnsMode.Fill;

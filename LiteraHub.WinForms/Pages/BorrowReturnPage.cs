@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 using FontAwesome.Sharp;
 using LiteraHub.Core.Interfaces;
 using LiteraHub.Core.Models;
@@ -70,15 +70,8 @@ public sealed class BorrowReturnPage : ThemedUserControl
         _search.Margin = new Padding(0, 4, 8, 4);
         _list.Controls.Add(toolbar, 0, 2); _list.Controls.Add(_status, 0, 3); _results.Controls.Add(_grid); _results.Controls.Add(_empty); _empty.Visible = false; _list.Controls.Add(_results, 0, 4);
         _empty.ActionRequested += async (_, _) => { if (_busy) return; if (_failed) await ReloadAsync(); else if (!string.IsNullOrWhiteSpace(_search.Text)) _search.Text = ""; else _filter.ClearFilters(); };
-        var paging = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
-        paging.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        paging.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-        var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
-        right.Controls.AddRange(new Control[] { _next, _pageLabel, _prev, _size, new Label { Text = "Rows:", Width = 42, Height = 32, TextAlign = ContentAlignment.MiddleCenter, Font = Theme.Caption } });
-        foreach (Control control in right.Controls) control.Margin = new Padding(4, 8, 0, 0);
-        _count.Margin = Padding.Empty; _count.Padding = Padding.Empty; _count.TextAlign = ContentAlignment.MiddleLeft;
-        paging.Controls.Add(_count, 0, 0); paging.Controls.Add(right, 1, 0); _list.Controls.Add(paging, 0, 5); Controls.Add(_list);
-        void InstallToolbar() { bool compact = ClientSize.Width < 590; CatalogToolbarChrome.Install(_list, toolbar, _status, _search, _filter, _issue, _sort, _chips, compact, true); toolbar.ColumnStyles[3].Width = _permissions.Can(RolePermission.BorrowReturnBorrow) ? (compact ? 44 : 160) : 0; heading.ColumnStyles[1].Width = toolbar.ColumnStyles[2].Width + toolbar.ColumnStyles[3].Width; if (heading.ColumnStyles[1].Width < ManageButtonWidth && !_permissions.Can(RolePermission.BorrowReturnBorrow)) heading.ColumnStyles[1].Width = ManageButtonWidth; _manage.Text = compact && _permissions.Can(RolePermission.BorrowReturnBorrow) ? "" : "Manage Circulation"; _manage.AccessibleName = "Manage Circulation"; _issue.Text = compact ? "" : "Borrow Book"; paging.ColumnStyles[1].Width = compact ? 245 : 300; }
+        var paging = ThemedPaginationFooter.Create(_count, _prev, _next, _pageLabel, _size); _list.Controls.Add(paging, 0, 5); Controls.Add(_list);
+        void InstallToolbar() { bool compact = ClientSize.Width < 590; CatalogToolbarChrome.Install(_list, toolbar, _status, _search, _filter, _issue, _sort, _chips, compact, true); toolbar.ColumnStyles[3].Width = _permissions.Can(RolePermission.BorrowReturnBorrow) ? (compact ? 44 : 160) : 0; heading.ColumnStyles[1].Width = toolbar.ColumnStyles[2].Width + toolbar.ColumnStyles[3].Width; if (heading.ColumnStyles[1].Width < ManageButtonWidth && !_permissions.Can(RolePermission.BorrowReturnBorrow)) heading.ColumnStyles[1].Width = ManageButtonWidth; _manage.Text = compact && _permissions.Can(RolePermission.BorrowReturnBorrow) ? "" : "Manage Circulation"; _manage.AccessibleName = "Manage Circulation"; _issue.Text = compact ? "" : "Borrow Book"; paging.SetCompact(compact); }
         InstallToolbar(); bool wasCompact = ClientSize.Width < 590;
         Resize += (_, _) => { bool compact = ClientSize.Width < 590; if (compact != wasCompact) { wasCompact = compact; InstallToolbar(); } };
         _sort.Configure(new[] { "Newest First", "Oldest First", "Due Date", "Student Name A–Z", "Book Title A–Z" }, () => _sortIndex, i => { _sortIndex = i; Changed(); });
@@ -176,7 +169,7 @@ public sealed class BorrowReturnPage : ThemedUserControl
             _page = result.Page; _total = result.TotalMatches; _grid.DataSource = result.Rows.ToList();
             _summary.SetValues(result.Summary.Active, result.Summary.DueToday, result.Summary.Overdue, result.Summary.ReturnedToday);
             _summary.SetSelected(_filter.StatusIndex is 2 or 3 ? _filter.StatusIndex - 1 : -1);
-            _count.Text = _total == 0 ? "Showing 0–0 of 0" : $"Showing {(_page - 1) * PageSize + 1}–{Math.Min(_page * PageSize, _total)} of {_total}";
+            _count.Text = ThemedPaginationFooter.CountText(_total, _page, PageSize);
             _pageLabel.Text = $"{_page} / {Math.Max(1, (int)Math.Ceiling((double)_total / PageSize))}";
             _status.Text = _total == 0 ? "No matching records." : $"{_total} transactions match.";
             if (_total == 0) { _empty.Configure(!string.IsNullOrWhiteSpace(_search.Text) ? CatalogEmptyKind.NoSearchResults : Status is not null ? CatalogEmptyKind.NoFilterResults : CatalogEmptyKind.NoRecords, false, "transaction", "transactions", "loan ID, copy ID, student, title, ISBN or date"); _empty.Visible = true; _empty.BringToFront(); }

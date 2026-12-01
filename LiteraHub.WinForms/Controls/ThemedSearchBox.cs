@@ -59,8 +59,8 @@ public sealed class ThemedSearchBox : ThemedUserControl
             ControlStyles.OptimizedDoubleBuffer |
             ControlStyles.ResizeRedraw, true);
 
-        Height = 40;
-        MinimumSize = new Size(80, 40);
+        Height = UiMetrics.ActionHeight;
+        MinimumSize = new Size(80, UiMetrics.ActionHeight);
         Cursor = Cursors.IBeam;
 
         Controls.Add(_placeholder);

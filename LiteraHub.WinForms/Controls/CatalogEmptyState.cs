@@ -45,7 +45,7 @@ public sealed class CatalogEmptyState : ThemedUserControl
     {
         FlatStyle = FlatStyle.Flat,
         Cursor = Cursors.Hand,
-        Height = 40,
+        Height = UiMetrics.ActionHeight,
         Width = 156,
         TextAlign = ContentAlignment.MiddleCenter
     };
@@ -84,7 +84,7 @@ public sealed class CatalogEmptyState : ThemedUserControl
         {
             case CatalogEmptyKind.NoRecords:
                 _glyph.Text = "▤";
-                _title.Text = "No " + itemPlural + " in the catalog yet";
+                _title.Text = "No " + itemPlural + " yet";
                 _description.Text = allowAdd
                     ? "Get started by adding your first " + itemSingular + "."
                     : char.ToUpperInvariant(itemPlural[0]) + itemPlural.Substring(1) + " will appear here after they are added.";
@@ -135,21 +135,36 @@ public sealed class CatalogEmptyState : ThemedUserControl
         int width = _card.ClientSize.Width;
         int height = _card.ClientSize.Height;
         // Center the complete content block, reducing only gaps and glyph height in compact cards.
-        int buttonHeight = 40;
+        int buttonHeight = _showAction ? UiMetrics.ActionHeight : 0;
         int inner = Math.Max(0, height - 24);
+        int titleHeight = 30, descriptionHeight = 44;
         int glyphHeight = Math.Clamp(inner - (_showAction ? 118 : 74), 12, 48);
-        int titleHeight = 30;
-        int descriptionHeight = 44;
-        int count = _showAction ? 3 : 2;
-        int gap = Math.Clamp((inner - glyphHeight - titleHeight - descriptionHeight - (_showAction ? buttonHeight : 0)) / count, 0, 8);
-        int block = glyphHeight + titleHeight + descriptionHeight + (_showAction ? buttonHeight : 0) + gap * count;
+        // Small embedded pickers and short result areas need a compact presentation.
+        // Preserve the standard button height; remove the decorative glyph first.
+        if (inner < glyphHeight + titleHeight + descriptionHeight + buttonHeight)
+        {
+            glyphHeight = 0;
+            inner = Math.Max(0, height - 8);
+            titleHeight = Math.Min(28, Math.Max(0, inner - buttonHeight));
+            descriptionHeight = Math.Min(44, Math.Max(0, inner - titleHeight - buttonHeight - 4));
+        }
+        if (height < buttonHeight + 24 && _showAction)
+        {
+            titleHeight = 0; descriptionHeight = 0; glyphHeight = 0;
+            buttonHeight = Math.Min(UiMetrics.ActionHeight, height);
+        }
+        int count = (glyphHeight > 0 ? 1 : 0) + (titleHeight > 0 ? 1 : 0)
+            + (descriptionHeight > 0 ? 1 : 0) + (buttonHeight > 0 ? 1 : 0);
+        int content = glyphHeight + titleHeight + descriptionHeight + buttonHeight;
+        int gap = Math.Clamp((inner - content) / Math.Max(1, count - 1), 0, Space.S);
+        int block = content + gap * Math.Max(0, count - 1);
         int top = Math.Max(0, (height - block) / 2);
-        _glyph.SetBounds(16, top, Math.Max(0, width - 32), glyphHeight);
-        top += glyphHeight + gap;
-        _title.SetBounds(12, top, Math.Max(0, width - 24), titleHeight);
-        top += titleHeight + gap;
-        _description.SetBounds(16, top, Math.Max(0, width - 32), descriptionHeight);
-        top += descriptionHeight + gap;
+        _glyph.Visible = glyphHeight > 0;
+        _title.Visible = titleHeight > 0;
+        _description.Visible = descriptionHeight >= 20;
+        if (glyphHeight > 0) { _glyph.SetBounds(16, top, Math.Max(0, width - 32), glyphHeight); top += glyphHeight + gap; }
+        if (titleHeight > 0) { _title.SetBounds(12, top, Math.Max(0, width - 24), titleHeight); top += titleHeight + gap; }
+        if (descriptionHeight > 0) { _description.SetBounds(16, top, Math.Max(0, width - 32), descriptionHeight); top += descriptionHeight + gap; }
         int buttonWidth = Math.Min(156, Math.Max(0, width - 24));
         _action.SetBounds((width - buttonWidth) / 2, top, buttonWidth, buttonHeight);
         _card.Invalidate();

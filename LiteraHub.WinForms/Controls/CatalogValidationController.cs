@@ -83,6 +83,26 @@ public sealed class CatalogValidationController : IDisposable
         _fields.Add(field);
     }
 
+    /// <summary>Validate one registered field, preserving other field states.</summary>
+    public bool ValidateField(Control control)
+    {
+        var field = GetField(control);
+        SetInvalid(field, !field.IsValid());
+        return !field.Invalid;
+    }
+
+    /// <summary>Display a server-side validation error on a registered field.</summary>
+    public void MarkInvalid(Control control) => SetInvalid(GetField(control), true);
+
+    public void ClearField(Control control) => SetInvalid(GetField(control), false);
+
+    private Field GetField(Control control)
+    {
+        if (_disposed) throw new ObjectDisposedException(nameof(CatalogValidationController));
+        return _fields.FirstOrDefault(f => ReferenceEquals(f.Control, control))
+            ?? throw new ArgumentException("Validation field is not registered.", nameof(control));
+    }
+
     /// <summary>Check all registered fields; returns the error messages in registration order.</summary>
     public IReadOnlyList<string> Validate()
     {
@@ -118,7 +138,8 @@ public sealed class CatalogValidationController : IDisposable
     public void Clear()
     {
         if (_disposed) return;
-        foreach (Field field in _fields) SetInvalid(field, false);
+        foreach (Field field in _fields)
+            if (!field.Control.IsDisposed) SetInvalid(field, false);
     }
 
     private void SetInvalid(Field field, bool invalid)

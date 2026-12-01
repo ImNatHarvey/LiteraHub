@@ -1,4 +1,4 @@
-
+﻿
 using System;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
@@ -169,8 +169,8 @@ public sealed class ThemedTextField : ThemedUserControl
             ControlStyles.ResizeRedraw,
             true);
 
-        Height = 40;
-        MinimumSize = new Size(80, 40);
+        Height = UiMetrics.ActionHeight;
+        MinimumSize = new Size(80, UiMetrics.ActionHeight);
         Cursor = Cursors.IBeam;
 
         Controls.Add(_input);

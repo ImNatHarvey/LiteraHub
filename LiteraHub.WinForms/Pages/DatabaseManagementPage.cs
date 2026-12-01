@@ -1,4 +1,4 @@
-using FontAwesome.Sharp;
+﻿using FontAwesome.Sharp;
 using LiteraHub.Data.Repositories;
 using LiteraHub.WinForms.Controls;
 using LiteraHub.WinForms.Forms;
@@ -91,13 +91,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
-        var paging = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
-        paging.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        paging.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-        var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
-        right.Controls.AddRange(new Control[] { _next, _pageLabel, _prev, _size, _rowsLabel });
-        foreach (Control c in right.Controls) c.Margin = new Padding(4, 8, 0, 0);
-        paging.Controls.Add(_count, 0, 0); paging.Controls.Add(right, 1, 0);
+        var paging = ThemedPaginationFooter.Create(_count, _prev, _next, _pageLabel, _size, _rowsLabel);
         root.Controls.Add(_scroll, 0, 0); root.Controls.Add(paging, 0, 1); Controls.Add(root);
         _size.SelectedIndexChanged += (_, _) => { if (!IsBusy) { _page = 1; RenderHistory(); } };
         _prev.Click += (_, _) => { if (!IsBusy && _page > 1) { _page--; RenderHistory(); } };
@@ -179,8 +173,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
 
     private void UpdatePagination()
     {
-        int start = (_page - 1) * PageSize;
-        _count.Text = $"Showing {(_entries.Count == 0 ? 0 : start + 1)}–{Math.Min(start + PageSize, _entries.Count)} of {_entries.Count}";
+        _count.Text = ThemedPaginationFooter.CountText(_entries.Count, _page, PageSize);
         _pageLabel.Text = $"{_page} / {PageCount}";
         _prev.Enabled = !IsBusy && _page > 1; _next.Enabled = !IsBusy && _page < PageCount; _size.Enabled = !IsBusy;
     }

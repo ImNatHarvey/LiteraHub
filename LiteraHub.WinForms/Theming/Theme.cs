@@ -51,6 +51,19 @@ public static class Space
     public const int XL = 24;
 }
 
+/// <summary>Standard logical dimensions shared by the existing desktop controls.</summary>
+public static class UiMetrics
+{
+    public const int ActionHeight = 40;
+    public const int TabHeight = 48;
+    public const int PaginationHeight = 60;
+    public const int PaginationControlHeight = 32;
+    public const int GridHeaderHeight = 44;
+    public const int GridRowHeight = 42;
+    public const int DetailsTitleHeight = 56;
+    public const int DetailsSubtitleHeight = 42;
+}
+
 public static class Radius
 {
     public const int Small = 6;

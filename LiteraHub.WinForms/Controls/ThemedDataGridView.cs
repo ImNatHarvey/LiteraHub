@@ -81,8 +81,8 @@ public sealed class ThemedDataGridView : DataGridView
         ColumnHeadersHeightSizeMode =
             DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
 
-        ColumnHeadersHeight = 44;
-        RowTemplate.Height = 42;
+        ColumnHeadersHeight = UiMetrics.GridHeaderHeight;
+        RowTemplate.Height = UiMetrics.GridRowHeight;
 
         EditMode =
             DataGridViewEditMode.EditProgrammatically;

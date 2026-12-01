@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -202,7 +202,7 @@ internal sealed class LoanEditorPage : ThemedUserControl
     {
         var items = options.ToArray();
         var picker = new LoanPicker(items, showSearch);
-        AddSection(heading, icon, picker, showSearch ? 175 : items.Length * 42 + 8);
+        AddSection(heading, icon, picker, showSearch ? 175 : Math.Max(120, items.Length * 42 + 8));
         return picker;
     }
 
@@ -416,6 +416,8 @@ internal sealed class LoanPicker : ThemedUserControl
     private readonly bool _showSearch;
     private readonly Choice[] _all;
     private readonly ThemedSearchBox _search = new() { Dock = DockStyle.Top, Height = 40, Placeholder = "Search and select..." };
+    private readonly Panel _results = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly CatalogEmptyState _empty = new();
     private readonly ThemedDataGridView _options = new() { Dock = DockStyle.Fill, ColumnHeadersVisible = false, Margin = Padding.Empty };
     private Choice? _selected;
 
@@ -437,7 +439,9 @@ internal sealed class LoanPicker : ThemedUserControl
         if (!showSearch) _options.ScrollBars = ScrollBars.None;
         _all = options.Select(x => new Choice(x.Id, x.Title, x.Subtitle, x.Available)).OrderBy(x => x.Title).ToArray();
         _options.Columns.Add(new DataGridViewTextBoxColumn { Name = "Choice", DataPropertyName = "Text", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
-        Controls.Add(_options);
+        _results.Controls.Add(_options); _results.Controls.Add(_empty); _empty.Visible = false;
+        Controls.Add(_results);
+        _empty.ActionRequested += (_, _) => { if (_showSearch) _search.Text = string.Empty; };
         if (_showSearch)
         {
             Controls.Add(_search);
@@ -528,7 +532,15 @@ internal sealed class LoanPicker : ThemedUserControl
     {
         string query = _showSearch ? _search.Text.Trim() : string.Empty;
         _selected = null;
-        _options.DataSource = _all.Where(x => x.Text.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+        var matches = _all.Where(x => x.Text.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+        _options.DataSource = matches;
+        if (matches.Count == 0)
+        {
+            _empty.Configure(_all.Length == 0 ? CatalogEmptyKind.NoRecords : CatalogEmptyKind.NoSearchResults,
+                false, "option", "options", "search term");
+            _empty.Visible = true; _empty.BringToFront();
+        }
+        else _empty.Visible = false;
         _options.ClearRowSelection();
         ChoiceChanged?.Invoke(this, EventArgs.Empty);
     }

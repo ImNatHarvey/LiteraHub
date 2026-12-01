@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 
 using System;
 using System.Drawing;
@@ -94,7 +94,7 @@ public sealed class AuthorsPage : ThemedUserControl
         SkeletonStyle = SkeletonStyle.Rows
     };
 
-    private readonly TableLayoutPanel _pagination = new()
+    private readonly ThemedPaginationFooter _pagination = new()
     {
         Dock = DockStyle.Fill,
         ColumnCount = 2,
@@ -267,27 +267,6 @@ public sealed class AuthorsPage : ThemedUserControl
 
         _grid.CellMouseUp += HandleActionMouseUp;
         _grid.CellPainting += PaintSpecialCells;
-
-        // Match the Categories pagination layout.
-        // Remove the extra top padding that clips the text.
-
-        // Exact Categories pagination layout.
-        _pagination.Padding = new Padding(0, 12, 0, 0);
-
-        _pageInfo.Dock = DockStyle.Fill;
-        _pageInfo.Margin = Padding.Empty;
-        _pageInfo.Padding = Padding.Empty;
-        _pageInfo.AutoEllipsis = true;
-        _pageInfo.TextAlign = ContentAlignment.MiddleLeft;
-
-        _pageControls.Dock = DockStyle.Fill;
-        _pageControls.Margin = Padding.Empty;
-        _pageControls.Padding = Padding.Empty;
-
-        _pagination.RowStyles.Clear();
-        _pagination.RowStyles.Add(
-            new RowStyle(SizeType.Percent, 100));
-
 
         // Match Categories action tooltips.
         _grid.ShowCellToolTips = false;
@@ -498,30 +477,7 @@ public sealed class AuthorsPage : ThemedUserControl
         _toolbar.Controls.Add(_filter, 1, 0);
         _toolbar.Controls.Add(_add, 2, 0);
 
-        _pagination.ColumnStyles.Add(
-            new ColumnStyle(SizeType.Percent, 100));
-
-        _pagination.ColumnStyles.Add(
-            new ColumnStyle(SizeType.Absolute, 300));
-
-        foreach (var button in new[] { _previous, _next })
-        {
-            button.Cursor = Cursors.Hand;
-            button.Margin = new Padding(4, 8, 0, 0);
-        }
-
-        _pageNumber.Margin = new Padding(4, 8, 0, 0);
-        _rowsLabel.Margin = new Padding(4, 8, 0, 0);
-        _pageSize.Margin = new Padding(4, 8, 0, 0);
-
-        _pageControls.Controls.Add(_next);
-        _pageControls.Controls.Add(_pageNumber);
-        _pageControls.Controls.Add(_previous);
-        _pageControls.Controls.Add(_pageSize);
-        _pageControls.Controls.Add(_rowsLabel);
-
-        _pagination.Controls.Add(_pageInfo, 0, 0);
-        _pagination.Controls.Add(_pageControls, 1, 0);
+        _pagination.Attach(_pageInfo, _previous, _next, _pageNumber, _pageSize, _rowsLabel, _pageControls);
 
         _layout.Controls.Add(_heading, 0, 0);
         _layout.RowStyles.Insert(1, new RowStyle(SizeType.Absolute, ModuleSummaryCardStrip.PreferredRowHeight));
@@ -942,16 +898,7 @@ public sealed class AuthorsPage : ThemedUserControl
                 : "No matching authors.")
             : $"{_filteredCount} of {_authors.Length} authors match.";
 
-        int start = _filteredCount == 0
-            ? 0
-            : (_page - 1) * _rows + 1;
-
-        int end = Math.Min(
-            _page * _rows,
-            _filteredCount);
-
-        _pageInfo.Text =
-            $"Showing {start}–{end} of {_filteredCount}";
+        _pageInfo.Text = ThemedPaginationFooter.CountText(_filteredCount, _page, _rows);
 
         UpdatePagination();
     }
@@ -1054,8 +1001,7 @@ public sealed class AuthorsPage : ThemedUserControl
                     55;
             }
 
-            _pagination.ColumnStyles[1].Width =
-                compact ? 245 : 300;
+            _pagination.SetCompact(compact);
 
             _pageInfo.Font = compact
                 ? Theme.Caption

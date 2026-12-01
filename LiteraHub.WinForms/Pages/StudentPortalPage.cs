@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -212,24 +212,7 @@ internal sealed class StudentPortalPage : ThemedUserControl
 
     private Control BuildFooter()
     {
-        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-
-        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _count.Margin = Padding.Empty;
-        _count.Padding = Padding.Empty;
-        _count.TextAlign = ContentAlignment.MiddleLeft;
-        panel.Controls.Add(_count, 0, 0);
-
-        var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
-        foreach (Control control in new Control[] { _next, _pageLabel, _prev, _size, _rowsLabel })
-        {
-            control.Margin = new Padding(4, 8, 0, 0);
-            right.Controls.Add(control);
-        }
-        panel.Controls.Add(right, 1, 0);
-        return panel;
+        return ThemedPaginationFooter.Create(_count, _prev, _next, _pageLabel, _size, _rowsLabel);
     }
 
     private void AddFlexibleColumn(string name, string title, float weight, int minimumWidth, string? format = null)
@@ -447,7 +430,7 @@ internal sealed class StudentPortalPage : ThemedUserControl
         }
 
         _status.Text = _area == "home" ? _homeMessage : $"{total} of {_rows.Count} records match.";
-        _count.Text = $"Showing {(total == 0 ? 0 : (_page - 1) * PageSize + 1)}–{Math.Min(total, _page * PageSize)} of {total}";
+        _count.Text = ThemedPaginationFooter.CountText(total, _page, PageSize);
         _pageLabel.Text = $"{_page} / {pages}";
         _prev.Enabled = _page > 1;
         _next.Enabled = _page < pages;

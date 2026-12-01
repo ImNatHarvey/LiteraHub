@@ -1,4 +1,4 @@
-using FontAwesome.Sharp;
+﻿using FontAwesome.Sharp;
 using LiteraHub.Core.Interfaces;
 using LiteraHub.Core.Security;
 using LiteraHub.Data.Repositories;
@@ -82,11 +82,7 @@ public sealed class ReportsPage : ThemedUserControl
         _catalog.RowStyles[0].SizeType = SizeType.Absolute; _catalog.RowStyles[0].Height = 0;
         _catalog.Controls.Add(_summary, 0, 1); _catalog.Controls.Add(_toolbar, 0, 2); _catalog.Controls.Add(_status, 0, 3);
         _results.Controls.Add(_grid); _results.Controls.Add(_empty); _empty.Visible = false; _catalog.Controls.Add(_results, 0, 4);
-        var paging = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
-        paging.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); paging.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-        var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
-        right.Controls.AddRange(new Control[] { _next, _pageLabel, _prev, _size, _rowsLabel }); foreach (Control c in right.Controls) c.Margin = new Padding(4, 8, 0, 0);
-        paging.Controls.Add(_count, 0, 0); paging.Controls.Add(right, 1, 0); _catalog.Controls.Add(paging, 0, 5);
+        var paging = ThemedPaginationFooter.Create(_count, _prev, _next, _pageLabel, _size, _rowsLabel); _catalog.Controls.Add(paging, 0, 5);
         _dateBasis.Dock = DockStyle.None; _dateBasis.AutoSize = false; _dateBasis.Padding = Padding.Empty; _dateBasis.TextAlign = ContentAlignment.MiddleCenter;
         foreach (var button in new[] { _from, _to }) { button.TextOnly = false; button.IconChar = IconChar.Calendar; button.IconSize = 16; }
         _dates.Controls.AddRange(new Control[] { _dateLabel, _dateBasis, _from, _to });
@@ -316,7 +312,7 @@ public sealed class ReportsPage : ThemedUserControl
         }
         int total = _preview?.Rows.Count ?? 0; _page = Math.Clamp(_page, 1, PageCount); int start = (_page - 1) * PageSize;
         if (_preview is not null) foreach (var r in _preview.Rows.Skip(start).Take(PageSize)) _grid.Rows.Add((r.Operational?.Cells ?? CatalogReportDocument.Values(r)).Cast<object>().ToArray());
-        _count.Text = $"Showing {(total == 0 ? 0 : start + 1)}–{Math.Min(start + PageSize, total)} of {total}"; _pageLabel.Text = $"{_page} / {PageCount}"; _grid.ClearRowSelection(); UpdateActions();
+        _count.Text = ThemedPaginationFooter.CountText(total, _page, PageSize); _pageLabel.Text = $"{_page} / {PageCount}"; _grid.ClearRowSelection(); UpdateActions();
     }
     private void UpdateActions()
     {

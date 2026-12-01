@@ -1,4 +1,4 @@
-using FontAwesome.Sharp;
+﻿using FontAwesome.Sharp;
 using LiteraHub.Core.Interfaces;
 using LiteraHub.Core.Security;
 using LiteraHub.Data.Repositories;
@@ -58,11 +58,7 @@ internal sealed class ActivityLogPage : ThemedUserControl
         _reload.TextOnly = false; _reload.IconChar = IconChar.SyncAlt; _reload.IconSize = 16; _reload.Dock = DockStyle.Fill; _reload.Margin = new Padding(0, 4, 0, 4);
         CatalogToolbarChrome.Install(_list, toolbar, _status, _search, _filter, _reload, _sort, _chips, false, true); toolbar.ColumnStyles[3].Width = 48;
         _results.Controls.Add(_grid); _results.Controls.Add(_empty); _empty.Visible = false; _list.Controls.Add(_results, 0, 5);
-        var paging = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
-        paging.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); paging.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); paging.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-        var right = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
-        right.Controls.AddRange(new Control[] { _next, _pageLabel, _prev, _size, _rowsLabel }); foreach (Control c in right.Controls) c.Margin = new Padding(4, 8, 0, 0);
-        paging.Controls.Add(_count, 0, 0); paging.Controls.Add(right, 1, 0); _list.Controls.Add(paging, 0, 6); Controls.Add(_list);
+        var paging = ThemedPaginationFooter.Create(_count, _prev, _next, _pageLabel, _size, _rowsLabel); _list.Controls.Add(paging, 0, 6); Controls.Add(_list);
         foreach (var (name, min, weight) in new[] { ("Date & Time", 155, 155), ("Actor", 130, 130), ("Module", 125, 125), ("Action", 160, 180), ("Reference", 85, 85), ("Outcome", 108, 108), ("Actions", 55, 55) })
         { var col = new DataGridViewTextBoxColumn { Name = name, HeaderText = name == "Actions" ? "" : name, MinimumWidth = min, FillWeight = weight, SortMode = DataGridViewColumnSortMode.NotSortable }; col.HeaderCell.Style.Padding = new Padding(4, 0, 4, 0); if (name is "Outcome" or "Reference" or "Actions") { col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; col.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter; } if (name is "Outcome" or "Actions") { col.AutoSizeMode = DataGridViewAutoSizeColumnMode.None; col.Width = min; col.HeaderCell.Style.Padding = col.DefaultCellStyle.Padding = Padding.Empty; } else col.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill; _grid.Columns.Add(col); }
         _filter.ConfigureStatuses(new[] { "All", "Success", "Failed", "Denied", "Unknown" });
@@ -104,7 +100,7 @@ internal sealed class ActivityLogPage : ThemedUserControl
         _summary.SetValues(r.Totals.Total, r.Totals.Success, r.Totals.Failed, r.Totals.Denied);
         ClearHover(); _grid.Rows.Clear(); foreach (var row in r.Rows) { int i = _grid.Rows.Add(row.LocalTime.ToString("MMM dd, yyyy HH:mm"), Actor(row), row.Module, row.Action, row.EntityId?.ToString() ?? "—", row.Outcome, "›"); _grid.Rows[i].Tag = row; }
         _grid.ClearRowSelection(); _status.Text = r.Totals.Total == 0 ? "No matching records." : $"{r.Totals.Total:N0} matching events.";
-        long start = (long)(_page - 1) * PageSize; _count.Text = $"Showing {(r.Totals.Total == 0 ? 0 : start + 1)}–{Math.Min(start + PageSize, r.Totals.Total)} of {r.Totals.Total}"; _pageLabel.Text = $"{_page} / {PageCount}"; _prev.Enabled = _page > 1; _next.Enabled = _page < PageCount;
+        _count.Text = ThemedPaginationFooter.CountText(r.Totals.Total, _page, PageSize); _pageLabel.Text = $"{_page} / {PageCount}"; _prev.Enabled = _page > 1; _next.Enabled = _page < PageCount;
         var chips = new List<(string, Action)>(); if (q.Module is not null) chips.Add(("Module: " + q.Module, () => _module.SelectedIndex = 0)); if (q.Action is not null) chips.Add(("Action: " + q.Action, () => _action.SelectedIndex = 0)); if (q.Outcome is not null) chips.Add(("Outcome: " + q.Outcome, _filter.ClearStatus)); if (q.From.HasValue || q.To.HasValue) chips.Add(($"Dates: {q.From:yyyy-MM-dd} – {q.To:yyyy-MM-dd}", () => { _start = _end = null; DateCaptions(); Changed(); }));
         CatalogToolbarChrome.ShowChips(_list, _chips, chips, ClearFilters);
         _empty.Visible = r.Totals.Total == 0; if (_empty.Visible) { _empty.Configure(q.Search.Length > 0 ? CatalogEmptyKind.NoSearchResults : CatalogEmptyKind.NoFilterResults, false, "event", "events", "actor, module, action or reference"); _empty.BringToFront(); }

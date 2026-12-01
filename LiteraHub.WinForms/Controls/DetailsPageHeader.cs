@@ -17,6 +17,7 @@ public sealed class DetailsPageHeader : TableLayoutPanel
     {
         Dock = DockStyle.Fill,
         TextAlign = ContentAlignment.MiddleLeft,
+        UseMnemonic = false,
         Margin = Padding.Empty
     };
 
@@ -24,6 +25,7 @@ public sealed class DetailsPageHeader : TableLayoutPanel
     {
         Dock = DockStyle.Fill,
         TextAlign = ContentAlignment.MiddleLeft,
+        UseMnemonic = false,
         Margin = Padding.Empty
     };
 
@@ -95,8 +97,8 @@ public sealed class DetailsPageHeader : TableLayoutPanel
         RowCount = 2;
         ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
-        RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
-        RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        RowStyles.Add(new RowStyle(SizeType.Absolute, UiMetrics.DetailsTitleHeight));
+        RowStyles.Add(new RowStyle(SizeType.Absolute, UiMetrics.DetailsSubtitleHeight));
         Controls.Add(_heading, 0, 0);
         Controls.Add(_back, 1, 0);
         Controls.Add(_subtitle, 0, 1);

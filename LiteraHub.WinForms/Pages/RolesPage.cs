@@ -33,7 +33,7 @@ public sealed class RolesPage : ThemedUserControl
     private readonly Panel _results = new() { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = Padding.Empty };
     private readonly ThemedDataGridView _grid = new() { Dock = DockStyle.Fill, Margin = Padding.Empty, ReadOnlyDisplayMode = true };
     private readonly CatalogEmptyState _empty = new();
-    private readonly TableLayoutPanel _pagination = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
+    private readonly ThemedPaginationFooter _pagination = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 0) };
     private readonly Label _count = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
     private readonly FlowLayoutPanel _pageButtons = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
     private readonly Button _prev = new() { Text = "‹", Size = new Size(36, 32), FlatStyle = FlatStyle.Flat };
@@ -73,13 +73,7 @@ public sealed class RolesPage : ThemedUserControl
         _results.Controls.Add(_grid);
         _results.Controls.Add(_empty);
         _layout.Controls.Add(_results, 0, 4);
-        _pagination.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _pagination.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
-        _pagination.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _pageButtons.Controls.AddRange(new Control[] { _next, _pageNumber, _prev, _rows, _rowsLabel });
-        foreach (Control c in _pageButtons.Controls) c.Margin = new Padding(4, 8, 0, 0);
-        _pagination.Controls.Add(_count, 0, 0);
-        _pagination.Controls.Add(_pageButtons, 1, 0);
+        _pagination.Attach(_count, _prev, _next, _pageNumber, _rows, _rowsLabel, _pageButtons);
         _layout.Controls.Add(_pagination, 0, 5);
         _host.Controls.Add(_layout);
         Controls.Add(_host);
@@ -167,7 +161,7 @@ public sealed class RolesPage : ThemedUserControl
         _toolbar.ColumnStyles[3].Width = _permissions.Can(RolePermission.RolesAdd) ? (compact ? 44 : 160) : 0;
         _add.Text = compact ? "+" : "+ Add Role";
         _add.Font = compact ? new Font("Segoe UI", 18f) : Theme.BodyStrong;
-        _pagination.ColumnStyles[1].Width = compact ? 245 : 300;
+        _pagination.SetCompact(compact);
         _title.Font = compact ? Theme.BodyStrong : Theme.Title;
         _count.Font = compact ? Theme.Caption : Theme.Body;
     }
@@ -324,8 +318,7 @@ public sealed class RolesPage : ThemedUserControl
         _grid.DataSource = _filtered.Skip((_page - 1) * _size).Take(_size).ToList();
         _grid.ClearRowSelection();
         _summary.Text = $"{_filtered.Count} of {_all.Count} roles match.";
-        _count.Text = _filtered.Count == 0 ? "Showing 0 roles" :
-            $"Showing {(_page - 1) * _size + 1}–{Math.Min(_page * _size, _filtered.Count)} of {_filtered.Count}";
+        _count.Text = ThemedPaginationFooter.CountText(_filtered.Count, _page, _size);
         _pageNumber.Text = $"{_page} / {pages}";
         _prev.Enabled = _page > 1;
         _next.Enabled = _page < pages;
