@@ -1,4 +1,4 @@
-
+﻿
 using FontAwesome.Sharp;
 using System.Runtime.InteropServices;
 using LiteraHub.Core.Interfaces;
@@ -208,6 +208,13 @@ public sealed class ShellForm : Form
         // No native caption or window title; all window buttons are themed.
         Text = "LiteraHub"; // Accessible/taskbar title only, not drawn on the form.
         FormBorderStyle = FormBorderStyle.None;
+        // Use the branded executable icon for the borderless window and taskbar.
+        if (System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath) is { } appIcon)
+        {
+            Icon = appIcon;
+            Disposed += (_, _) => appIcon.Dispose();
+        }
+        ShowIcon = true;
         MaximizeBox = false;
         MinimizeBox = true;
         StartPosition = FormStartPosition.CenterScreen;

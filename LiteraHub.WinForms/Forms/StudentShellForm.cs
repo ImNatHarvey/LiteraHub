@@ -38,6 +38,13 @@ public sealed class StudentShellForm : Form
             throw new UnauthorizedAccessException("Student session required.");
         _session = session; _auth = auth; _profile = profile; _portal = portal; _circulation = circulation;
         Text = "LiteraHub — Student"; FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterScreen;
+        // Use the branded executable icon for the borderless window and taskbar.
+        if (System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath) is { } appIcon)
+        {
+            Icon = appIcon;
+            Disposed += (_, _) => appIcon.Dispose();
+        }
+        ShowIcon = true;
         AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi; DoubleBuffered = true; MinimizeBox = true; MaximizeBox = false;
         Opacity = 0; // Do not expose partially painted child windows during initial navigation.
         SuspendLayout();

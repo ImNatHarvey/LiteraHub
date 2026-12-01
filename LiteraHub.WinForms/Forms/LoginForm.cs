@@ -132,6 +132,13 @@ public sealed class LoginForm : Form
         _studentAccounts = studentAccounts;
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.None;
+        // Use the branded executable icon for the borderless window and taskbar.
+        if (System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath) is { } appIcon)
+        {
+            Icon = appIcon;
+            Disposed += (_, _) => appIcon.Dispose();
+        }
+        ShowIcon = true;
         Text = "LiteraHub — Sign In";
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1080, 630);
