@@ -29,9 +29,10 @@ internal sealed class DelegationGuard
             SELECT r.RoleId, r.Name, r.IsSystem, r.IsActive
             FROM dbo.Users u WITH (UPDLOCK, HOLDLOCK)
             JOIN dbo.Roles r WITH (UPDLOCK, HOLDLOCK) ON r.RoleId = u.RoleId
-            WHERE u.UserId = @UserId AND u.IsActive = 1 AND u.MustChangePassword = 0
+            WHERE u.UserId = @UserId AND u.SessionVersion = @SessionVersion
+              AND u.IsActive = 1 AND u.MustChangePassword = 0
               AND r.IsActive = 1 AND r.Name = @RoleName AND u.StudentId IS NULL AND r.Name NOT IN(N'Borrower',N'Student');
-            """, new { actor.UserId, actor.RoleName }, tx);
+            """, new { actor.UserId, actor.RoleName, actor.SessionVersion }, tx);
         if (role is null) throw new RolePermissionDeniedException(action);
         var keys = (await ReadKeysAsync(db, tx, role.RoleId)).ToHashSet(StringComparer.Ordinal);
         if (!keys.Contains(action.ToString()) || !keys.Contains(view.ToString()))

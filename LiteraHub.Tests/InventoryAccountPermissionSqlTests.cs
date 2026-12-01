@@ -28,7 +28,8 @@ public sealed class InventoryAccountPermissionSqlTests(ITestOutputHelper output)
         var hasher = new BcryptPasswordHasher();
         var boot = await DatabaseBootstrapper.RunAsync(new DatabaseOptions
         {
-            Server = Environment.GetEnvironmentVariable("LITERAHUB_TEST_SQL_SERVER")!, Name = database
+            Server = Environment.GetEnvironmentVariable("LITERAHUB_TEST_SQL_SERVER")!,
+            Name = database
         }, hasher, (_, _) => true);
         bool passed = false;
         try
@@ -42,23 +43,23 @@ public sealed class InventoryAccountPermissionSqlTests(ITestOutputHelper output)
                 int user = await db.QuerySingleAsync<int>("INSERT dbo.Users(Username,PasswordHash,RoleId,MustChangePassword) OUTPUT INSERTED.UserId VALUES(N'fixture.inventory.accounts',@hash,@role,0);", new { hash = hasher.Hash("FixturePassword123"), role });
                 long version = await db.QuerySingleAsync<long>("SELECT SessionVersion FROM dbo.Users WHERE UserId=@user", new { user });
                 var session = new SessionContext();
-                var actor = new UserSession(user,"fixture.inventory.accounts","Fixture Inventory Accounts",null) { SessionVersion = version };
+                var actor = new UserSession(user, "fixture.inventory.accounts", "Fixture Inventory Accounts", null) { SessionVersion = version };
                 session.SignIn(actor);
-                var permissions = new PermissionService(session,new RoleRepository(factory));
-                var inventory = new CopyInventoryRepository(factory,session);
-                var accounts = new StudentAccountRepository(factory,hasher,session);
-                async Task Grant(RolePermission p) => await db.ExecuteAsync("INSERT dbo.RolePermissions(RoleId,PermissionKey) VALUES(@role,@key);",new {role,key=p.ToString()});
-                async Task Revoke(RolePermission p) => await db.ExecuteAsync("DELETE dbo.RolePermissions WHERE RoleId=@role AND PermissionKey=@key;",new {role,key=p.ToString()});
+                var permissions = new PermissionService(session, new RoleRepository(factory));
+                var inventory = new CopyInventoryRepository(factory, session);
+                var accounts = new StudentAccountRepository(factory, hasher, session);
+                async Task Grant(RolePermission p) => await db.ExecuteAsync("INSERT dbo.RolePermissions(RoleId,PermissionKey) VALUES(@role,@key);", new { role, key = p.ToString() });
+                async Task Revoke(RolePermission p) => await db.ExecuteAsync("DELETE dbo.RolePermissions WHERE RoleId=@role AND PermissionKey=@key;", new { role, key = p.ToString() });
                 const int missing = int.MaxValue;
                 int good = await db.QuerySingleAsync<int>("SELECT StatusId FROM dbo.BookStatuses WHERE Name=N'Good';");
-                var inspection = new CopyInspectionInput(good,"Available","Standard");
-                Task Add() => inventory.AddCopyAsync(missing,inspection);
-                Task Inspect() => inventory.InspectCopyAsync(missing,missing,new byte[8],inspection);
-                Task Provision() => accounts.ProvisionAsync(missing,true);
-                Task Reject() => accounts.RejectAsync(missing,true);
-                Task ChangeStatus() => accounts.SetActiveAsync(missing,false);
-                Task Reset() => accounts.ResetCredentialsAsync(missing,true);
-                Task Unlock() => accounts.UnlockAsync(missing,true);
+                var inspection = new CopyInspectionInput(good, "Available", "Standard");
+                Task Add() => inventory.AddCopyAsync(missing, inspection);
+                Task Inspect() => inventory.InspectCopyAsync(missing, missing, new byte[8], inspection);
+                Task Provision() => accounts.ProvisionAsync(missing, true);
+                Task Reject() => accounts.RejectAsync(missing, true);
+                Task ChangeStatus() => accounts.SetActiveAsync(missing, false);
+                Task Reset() => accounts.ResetCredentialsAsync(missing, true);
+                Task Unlock() => accounts.UnlockAsync(missing, true);
                 async Task Denied(RolePermission p, params Func<Task>[] actions)
                 {
                     Assert.False(permissions.Can(p));
@@ -74,65 +75,83 @@ public sealed class InventoryAccountPermissionSqlTests(ITestOutputHelper output)
                 await Grant(RolePermission.BooksView);
                 await Grant(RolePermission.BooksAdd);
                 await Grant(RolePermission.BooksEdit);
-                await Denied(RolePermission.BooksAddCopy,Add);
-                await Denied(RolePermission.BooksInspectCopy,Inspect);
+                await Denied(RolePermission.BooksAddCopy, Add);
+                await Denied(RolePermission.BooksInspectCopy, Inspect);
                 await Grant(RolePermission.BooksAddCopy);
-                await Allowed(RolePermission.BooksAddCopy,Add);
-                await Denied(RolePermission.BooksInspectCopy,Inspect);
+                await Allowed(RolePermission.BooksAddCopy, Add);
+                await Denied(RolePermission.BooksInspectCopy, Inspect);
                 await Revoke(RolePermission.BooksAddCopy);
                 await Grant(RolePermission.BooksInspectCopy);
-                await Allowed(RolePermission.BooksInspectCopy,Inspect);
-                await Denied(RolePermission.BooksAddCopy,Add);
+                await Allowed(RolePermission.BooksInspectCopy, Inspect);
+                await Denied(RolePermission.BooksAddCopy, Add);
                 await Grant(RolePermission.BooksAddCopy);
                 await Revoke(RolePermission.BooksView);
-                await Denied(RolePermission.BooksAddCopy,Add);
-                await Denied(RolePermission.BooksInspectCopy,Inspect);
-                await Assert.ThrowsAsync<RolePermissionDeniedException>(()=>inventory.GetCopiesAsync(missing));
-                await Assert.ThrowsAsync<RolePermissionDeniedException>(()=>inventory.GetHistoryAsync(missing,missing));
+                await Denied(RolePermission.BooksAddCopy, Add);
+                await Denied(RolePermission.BooksInspectCopy, Inspect);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => inventory.GetCopiesAsync(missing));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => inventory.GetHistoryAsync(missing, missing));
 
                 await Grant(RolePermission.StudentsView);
                 await Grant(RolePermission.StudentsManageAccounts);
                 Assert.True(permissions.Can(RolePermission.StudentsManageAccounts));
                 await accounts.GetAccountsAsync();
                 await accounts.GetRegistrationsAsync();
-                await Denied(RolePermission.StudentsProvisionAccounts,Provision,Reject);
-                await Denied(RolePermission.StudentsChangeAccountStatus,ChangeStatus);
-                await Denied(RolePermission.StudentsRecoverAccounts,Reset,Unlock);
+                await Denied(RolePermission.StudentsProvisionAccounts, Provision, Reject);
+                await Denied(RolePermission.StudentsChangeAccountStatus, ChangeStatus);
+                await Denied(RolePermission.StudentsRecoverAccounts, Reset, Unlock);
                 await Grant(RolePermission.StudentsProvisionAccounts);
-                await Allowed(RolePermission.StudentsProvisionAccounts,Provision,Reject);
-                await Denied(RolePermission.StudentsChangeAccountStatus,ChangeStatus);
-                await Denied(RolePermission.StudentsRecoverAccounts,Reset,Unlock);
+                await Allowed(RolePermission.StudentsProvisionAccounts, Provision, Reject);
+                await Denied(RolePermission.StudentsChangeAccountStatus, ChangeStatus);
+                await Denied(RolePermission.StudentsRecoverAccounts, Reset, Unlock);
                 await Revoke(RolePermission.StudentsProvisionAccounts);
                 await Grant(RolePermission.StudentsChangeAccountStatus);
-                await Allowed(RolePermission.StudentsChangeAccountStatus,ChangeStatus);
-                await Denied(RolePermission.StudentsProvisionAccounts,Provision,Reject);
-                await Denied(RolePermission.StudentsRecoverAccounts,Reset,Unlock);
+                await Allowed(RolePermission.StudentsChangeAccountStatus, ChangeStatus);
+                await Denied(RolePermission.StudentsProvisionAccounts, Provision, Reject);
+                await Denied(RolePermission.StudentsRecoverAccounts, Reset, Unlock);
                 await Revoke(RolePermission.StudentsChangeAccountStatus);
                 await Grant(RolePermission.StudentsRecoverAccounts);
-                await Allowed(RolePermission.StudentsRecoverAccounts,Reset,Unlock);
-                await Denied(RolePermission.StudentsProvisionAccounts,Provision,Reject);
-                await Denied(RolePermission.StudentsChangeAccountStatus,ChangeStatus);
+                await Allowed(RolePermission.StudentsRecoverAccounts, Reset, Unlock);
+                await Denied(RolePermission.StudentsProvisionAccounts, Provision, Reject);
+                await Denied(RolePermission.StudentsChangeAccountStatus, ChangeStatus);
                 await Grant(RolePermission.StudentsProvisionAccounts);
                 await Grant(RolePermission.StudentsChangeAccountStatus);
                 await Revoke(RolePermission.StudentsManageAccounts);
-                await Denied(RolePermission.StudentsProvisionAccounts,Provision,Reject);
-                await Denied(RolePermission.StudentsChangeAccountStatus,ChangeStatus);
-                await Denied(RolePermission.StudentsRecoverAccounts,Reset,Unlock);
-                await Assert.ThrowsAsync<RolePermissionDeniedException>(()=>accounts.GetAccountsAsync());
+                await Denied(RolePermission.StudentsProvisionAccounts, Provision, Reject);
+                await Denied(RolePermission.StudentsChangeAccountStatus, ChangeStatus);
+                await Denied(RolePermission.StudentsRecoverAccounts, Reset, Unlock);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => accounts.GetAccountsAsync());
                 await Grant(RolePermission.StudentsManageAccounts);
                 await Revoke(RolePermission.StudentsView);
-                await Denied(RolePermission.StudentsProvisionAccounts,Provision,Reject);
-                await Denied(RolePermission.StudentsChangeAccountStatus,ChangeStatus);
-                await Denied(RolePermission.StudentsRecoverAccounts,Reset,Unlock);
-                await Assert.ThrowsAsync<RolePermissionDeniedException>(()=>accounts.GetRegistrationsAsync());
+                await Denied(RolePermission.StudentsProvisionAccounts, Provision, Reject);
+                await Denied(RolePermission.StudentsChangeAccountStatus, ChangeStatus);
+                await Denied(RolePermission.StudentsRecoverAccounts, Reset, Unlock);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => accounts.GetRegistrationsAsync());
                 await Grant(RolePermission.StudentsView);
                 await Grant(RolePermission.BooksView);
-                session.SignIn(actor with { SessionVersion = version + 1 });
+                // Revoke the real session while keeping the account and role active.
+                await Grant(RolePermission.RolesView);
+                await Grant(RolePermission.RolesAdd);
+                Assert.True(permissions.Can(RolePermission.RolesAdd));
+                Assert.True(permissions.Can(RolePermission.BooksView));
+                await db.ExecuteAsync("UPDATE dbo.Users SET SessionVersion=SessionVersion+1 WHERE UserId=@user;", new { user });
+                Assert.Empty(permissions.GrantedPermissions());
+                Assert.Empty(permissions.GrantedRolePermissions());
+                Assert.False(permissions.Can(RolePermission.BooksView));
+                Assert.False(permissions.Can(RolePermission.RolesAdd));
+                Assert.Throws<RolePermissionDeniedException>(() => permissions.Demand(RolePermission.RolesAdd));
+                var roles = new RoleRepository(factory);
+                var input = new RoleInput("Fixture Stale Session Role", null, new[] { RolePermission.BooksView });
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => roles.CreateAsync(input, actor));
+                Assert.Equal(0, await db.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.Roles WHERE Name=@Name;", new { input.Name }));
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(Add);
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(Inspect);
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(Reject);
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(ChangeStatus);
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(Unlock);
+                // A newly authenticated session with the updated version can use live grants.
+                session.SignIn(actor with { SessionVersion = version + 1 });
+                Assert.True(permissions.Can(RolePermission.BooksView));
+                Assert.True(permissions.Can(RolePermission.RolesAdd));
             }
             passed = true;
         }

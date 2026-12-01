@@ -26,10 +26,29 @@ public sealed class StudentPermissionTests
         var session = new SessionContext(); session.SignIn(new UserSession(7, "staff", "Admin", null));
         Assert.True(new PermissionService(session, new AllKeysRepository()).Can(RolePermission.StudentsManageAccounts));
     }
+    [Fact]
+    public void PermissionReadUsesCurrentSessionVersionAndRejectsSessionSwitch()
+    {
+        var session = new SessionContext();
+        session.SignIn(new UserSession(7, "staff", "Admin", null) { SessionVersion = 42 });
+        var repository = new AllKeysRepository();
+        var service = new PermissionService(session, repository);
+        Assert.True(service.Can(RolePermission.BooksView));
+        Assert.Equal(42L, repository.LastSessionVersion);
+        repository.OnRead = session.SignOut;
+        Assert.False(service.Can(RolePermission.BooksView));
+        Assert.Null(session.Current);
+    }
     private sealed class AllKeysRepository : IRoleRepository
     {
-        public IReadOnlyList<string> GetActiveUserPermissionKeys(int userId, string roleName) =>
-            Enum.GetNames<Permission>().Concat(Enum.GetNames<RolePermission>()).ToArray();
+        public long LastSessionVersion { get; private set; }
+        public Action? OnRead { get; set; }
+        public IReadOnlyList<string> GetActiveUserPermissionKeys(int userId, string roleName, long sessionVersion)
+        {
+            LastSessionVersion = sessionVersion;
+            OnRead?.Invoke();
+            return Enum.GetNames<Permission>().Concat(Enum.GetNames<RolePermission>()).ToArray();
+        }
         public Task<IReadOnlyList<RoleDefinition>> GetAllAsync() => throw new NotSupportedException();
         public Task<int> CreateAsync(RoleInput input, UserSession actor) => throw new NotSupportedException();
         public Task<bool> UpdateAsync(int roleId, RoleInput input, UserSession actor) => throw new NotSupportedException();

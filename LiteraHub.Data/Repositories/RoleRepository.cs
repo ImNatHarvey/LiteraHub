@@ -32,7 +32,7 @@ public sealed class RoleRepository : IRoleRepository
             """, new { roleId })).ToList();
     }
 
-    public IReadOnlyList<string> GetActiveUserPermissionKeys(int userId, string roleName)
+    public IReadOnlyList<string> GetActiveUserPermissionKeys(int userId, string roleName, long sessionVersion)
     {
         using var conn = _factory.CreateConnection();
         conn.Open();
@@ -41,10 +41,11 @@ public sealed class RoleRepository : IRoleRepository
             FROM dbo.Users u
             JOIN dbo.Roles r ON r.RoleId = u.RoleId
             JOIN dbo.RolePermissions rp ON rp.RoleId = r.RoleId
-            WHERE u.UserId = @userId AND u.IsActive = 1 AND u.MustChangePassword = 0
+            WHERE u.UserId = @userId AND u.SessionVersion = @sessionVersion
+              AND u.IsActive = 1 AND u.MustChangePassword = 0
               AND r.IsActive = 1 AND r.Name = @roleName AND u.StudentId IS NULL AND r.Name NOT IN(N'Borrower',N'Student')
               AND (u.IsSystemOwner=1 OR rp.PermissionKey NOT IN(N'LibraryConfigurationView',N'LibraryConfigurationEdit'));
-            """, new { userId, roleName }).ToList();
+            """, new { userId, roleName, sessionVersion }).ToList();
     }
     public async Task<int> CreateAsync(RoleInput input, UserSession actor)
     {

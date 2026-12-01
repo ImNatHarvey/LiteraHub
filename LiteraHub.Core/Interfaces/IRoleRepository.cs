@@ -10,5 +10,5 @@ public interface IRoleRepository
     Task<bool> SetActiveAsync(int roleId, bool active, UserSession actor);
     Task<bool> DeleteAsync(int roleId, UserSession actor);
     Task<IReadOnlyList<string>> GetPermissionKeysAsync(int roleId);
-    IReadOnlyList<string> GetActiveUserPermissionKeys(int userId, string roleName);
+    IReadOnlyList<string> GetActiveUserPermissionKeys(int userId, string roleName, long sessionVersion);
 }

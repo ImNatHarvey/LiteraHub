@@ -22,8 +22,11 @@ public sealed class PermissionService : IPermissionService
             return new(StringComparer.Ordinal);
         try
         {
-            return new(_roles.GetActiveUserPermissionKeys(current.UserId, current.RoleName),
-                StringComparer.Ordinal);
+            var keys = _roles.GetActiveUserPermissionKeys(current.UserId, current.RoleName, current.SessionVersion);
+            // A sign-out or account switch during the database read must not grant access.
+            return ReferenceEquals(_session.Current, current)
+                ? new HashSet<string>(keys, StringComparer.Ordinal)
+                : new HashSet<string>(StringComparer.Ordinal);
         }
         catch (DbException ex)
         {
