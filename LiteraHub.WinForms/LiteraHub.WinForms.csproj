@@ -7,6 +7,7 @@
 		<UseWindowsForms>true</UseWindowsForms>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+		<ApplicationIcon>Assets\Brand\LiteraHub-Logo.ico</ApplicationIcon>
 	</PropertyGroup>
 
 	<ItemGroup>
@@ -25,6 +26,7 @@
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</None>
 		<EmbeddedResource Include="Assets\Brand\LiteraHub-Logo.png" LogicalName="LiteraHub.Brand.Logo" />
+		<Content Include="Assets\Brand\LiteraHub-Logo.ico" />
 		<Content Include="Assets\Brand\LiteraHub-Logo.png">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</Content>
