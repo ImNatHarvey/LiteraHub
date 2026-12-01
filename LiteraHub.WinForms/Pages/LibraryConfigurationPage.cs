@@ -34,7 +34,7 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
 
     public LibraryConfigurationPage(LibraryConfigurationRepository repository, IPermissionService permissions, Action back, bool embedded = false)
     {
-        _repository = repository; _permissions = permissions; _database = new DatabaseManagementPage(repository);
+        AutoScroll = false; _repository = repository; _permissions = permissions; _database = new DatabaseManagementPage(repository);
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = embedded ? new Padding(16, 0, 16, 16) : new Padding(16), ColumnCount = 1, RowCount = 4 };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, embedded ? 0 : 98)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, embedded ? 0 : 60)); root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
@@ -213,7 +213,7 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
         {
             for (int pass = 0; pass < 3; pass++)
             {
-                int width = Math.Max(1, _body.ClientSize.Width); var metrics = new ResponsiveSectionLayout(width);
+                int width = Math.Max(1, _body.ClientSize.Width); var metrics = new ResponsiveSectionLayout(width, minimumCardWidth: 300);
                 var heights = _cards.Select(c => metrics.Padding * 2 + 32 + c.Fields.Count * 65 + c.Fields.Count(f => f.Help != null) * 34 + 40).ToArray();
                 _body.Height = metrics.Place(_cards.Select(c => c.Card).ToArray(), heights, _scroll.ClientSize.Height);
                 foreach (var item in _cards)

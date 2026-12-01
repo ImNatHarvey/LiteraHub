@@ -71,6 +71,41 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
         if (session.Current != actor) throw new UnauthorizedAccessException("Session changed.");
         await tx.CommitAsync(); return changed;
     }
+    public sealed class DatabaseState
+    {
+        public string DatabaseName { get; set; } = "";
+        public int SchemaVersion { get; set; }
+        public DateTime ServerNow { get; set; }
+        public DateTime? LastBackup { get; set; }
+        public DateTime? LastRestore { get; set; }
+        public DateTime? RestoredBackupDate { get; set; }
+        public int ExpectedSchemaVersion => LiteraHub.Data.Bootstrap.Migrations.All.Max(m => m.Version);
+    }
+
+    public async Task<DatabaseState> GetDatabaseStateAsync()
+    {
+        var actor = Actor;
+        await using var db = factory.CreateConnection(); await db.OpenAsync();
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        await AuthorizeAsync(db, tx, actor, false);
+        var state = await db.QuerySingleAsync<DatabaseState>("""
+            SELECT DB_NAME() AS DatabaseName,
+                (SELECT MAX(Version) FROM dbo.SchemaVersion) AS SchemaVersion,
+                GETDATE() AS ServerNow,
+                (SELECT MAX(b.backup_finish_date) FROM msdb.dbo.backupset b
+                 WHERE b.database_name=DB_NAME() AND b.type='D' AND b.is_copy_only=1
+                 AND b.name LIKE N'LiteraHub Manual %') AS LastBackup,
+                r.restore_date AS LastRestore, r.backup_finish_date AS RestoredBackupDate
+            FROM (SELECT 1 AS n) q
+            OUTER APPLY (SELECT TOP (1) h.restore_date, b.backup_finish_date
+                FROM msdb.dbo.restorehistory h LEFT JOIN msdb.dbo.backupset b ON b.backup_set_id=h.backup_set_id
+                WHERE h.destination_database_name=DB_NAME() AND h.restore_type='D' AND h.recovery=1
+                ORDER BY h.restore_date DESC, h.restore_history_id DESC) r;
+            """, transaction: tx);
+        if (session.Current != actor) throw new UnauthorizedAccessException("Session changed.");
+        await tx.CommitAsync(); return state;
+    }
+
     public sealed class BackupEntry
     {
         public string BackupName { get; set; } = "";
@@ -171,5 +206,92 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
             await tx.CommitAsync();
         }
         return path;
+    }
+    // Rehearse a restore without replacing or modifying the operational database.
+    public async Task<string> TestRestoreAsync(string path, string password)
+    {
+        var actor = Actor;
+        await VerifyExistingBackupAsync(path, password);
+        if (session.Current != actor) throw new UnauthorizedAccessException("Session changed.");
+        await using var live = factory.CreateConnection(); await live.OpenAsync();
+        await using (var tx = await live.BeginTransactionAsync(IsolationLevel.Serializable))
+        {
+            await AuthorizeAsync(live, tx, actor, true);
+            await tx.CommitAsync();
+        }
+        string source = live.Database;
+        string temporary = "LiteraHub_RestoreTest_" + Guid.NewGuid().ToString("N");
+        var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(live.ConnectionString) { InitialCatalog = "master", Pooling = false };
+        await using var master = new Microsoft.Data.SqlClient.SqlConnection(builder.ConnectionString);
+        await master.OpenAsync();
+        var header = (await master.QueryAsync<RestoreHeader>("RESTORE HEADERONLY FROM DISK=@path;", new { path }, commandTimeout: 600)).ToArray();
+        if (header.Length != 1 || header[0].BackupType != 1 || header[0].Position != 1 ||
+            !string.Equals(header[0].DatabaseName, source, StringComparison.OrdinalIgnoreCase) || !header[0].HasBackupChecksums)
+            throw new InvalidOperationException("The backup is not a supported single full backup of the current database.");
+        var files = (await master.QueryAsync<RestoreFile>("RESTORE FILELISTONLY FROM DISK=@path WITH FILE=1;", new { path }, commandTimeout: 600)).ToArray();
+        if (files.Length == 0 || !files.Any(f => f.Type == "D") || !files.Any(f => f.Type == "L") || files.Any(f => f.Type is not ("D" or "L")))
+            throw new InvalidOperationException("Unsupported backup file layout. Ask your SQL Server administrator to restore it manually.");
+        string? dataFolder = await master.ExecuteScalarAsync<string>("SELECT CONVERT(nvarchar(4000), SERVERPROPERTY('InstanceDefaultDataPath'));");
+        string? logFolder = await master.ExecuteScalarAsync<string>("SELECT CONVERT(nvarchar(4000), SERVERPROPERTY('InstanceDefaultLogPath'));");
+        if (string.IsNullOrWhiteSpace(dataFolder) || string.IsNullOrWhiteSpace(logFolder))
+            throw new InvalidOperationException("SQL Server default data or log directory is unavailable.");
+        static string Literal(string text) => "N'" + text.Replace("'", "''") + "'";
+        static string JoinServerPath(string folder, string file) => folder.TrimEnd('\\', '/') + (folder.Contains('\\') ? "\\" : "/") + file;
+        var moves = files.Select((f, i) => "MOVE " + Literal(f.LogicalName) + " TO " + Literal(JoinServerPath(f.Type == "L" ? logFolder : dataFolder, temporary + "_" + i + (f.Type == "L" ? ".ldf" : ".mdf")))).ToArray();
+        string move = string.Join(", ", moves);
+        if (await master.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM sys.databases WHERE name=@temporary", new { temporary }) != 0)
+            throw new InvalidOperationException("Temporary restore name already exists. Retry.");
+        await master.ExecuteAsync("RESTORE VERIFYONLY FROM DISK=@path WITH FILE=1, CHECKSUM, STOP_ON_ERROR, " + move + ";", new { path }, commandTimeout: 600);
+        if (session.Current != actor) throw new UnauthorizedAccessException("Session changed.");
+        // Reauthorize after the potentially slow preflight and before the restore.
+        await using (var tx = await live.BeginTransactionAsync(IsolationLevel.Serializable))
+        {
+            await AuthorizeAsync(live, tx, actor, true);
+            await tx.CommitAsync();
+        }
+        bool restored = false;
+        try
+        {
+            await master.ExecuteAsync($"RESTORE DATABASE [{temporary}] FROM DISK=@path WITH FILE=1, RECOVERY, RESTRICTED_USER, CHECKSUM, STOP_ON_ERROR, {move};", new { path }, commandTimeout: 600);
+            restored = true;
+            int version = await master.ExecuteScalarAsync<int>($"SELECT MAX(Version) FROM [{temporary}].dbo.SchemaVersion;");
+            int current = await live.ExecuteScalarAsync<int>("SELECT MAX(Version) FROM dbo.SchemaVersion;");
+            int owner = await master.ExecuteScalarAsync<int>($"SELECT COUNT(*) FROM [{temporary}].dbo.SystemOwnerAnchor a JOIN [{temporary}].dbo.Users u ON a.UserId=u.UserId JOIN [{temporary}].dbo.Roles r ON r.RoleId=u.RoleId WHERE a.SingletonId=1 AND u.IsSystemOwner=1 AND u.IsActive=1 AND r.Name=N'Admin' AND r.IsSystem=1 AND r.IsActive=1;");
+            if (version != current || owner != 1) throw new InvalidOperationException("Restored copy failed schema or owner validation.");
+            var issues = (await master.QueryAsync($"DBCC CHECKDB ([{temporary}]) WITH NO_INFOMSGS, ALL_ERRORMSGS, TABLERESULTS;", commandTimeout: 600)).ToArray();
+            if (issues.Length != 0) throw new InvalidOperationException("Restored copy failed database consistency checks.");
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException("Test restore did not pass. Temporary database name: " + temporary + ". Check SQL Server for any incomplete copy. Live database was not replaced.", ex);
+        }
+        finally
+        {
+            if (restored)
+            {
+                // Only the unique database successfully created by this call is removed.
+                try { await master.ExecuteAsync($"DROP DATABASE [{temporary}];", commandTimeout: 120); }
+                catch (Exception ex) { throw new InvalidOperationException("Temporary restore cleanup failed. Ask your SQL administrator to remove " + temporary + ". Live database was not replaced.", ex); }
+            }
+        }
+        await using (var tx = await live.BeginTransactionAsync(IsolationLevel.Serializable))
+        {
+            await AuthorizeAsync(live, tx, actor, true);
+            await AuditWriter.WriteAsync(live, tx, actor, new AuditEvent(AuditModule.LibraryConfiguration, AuditAction.DatabaseRestoreTested, null));
+            await tx.CommitAsync();
+        }
+        return "The backup was restored to a temporary database, passed schema, owner and consistency checks, and the temporary copy was removed. No live library records were replaced.";
+    }
+    private sealed class RestoreHeader
+    {
+        public string DatabaseName { get; set; } = "";
+        public short BackupType { get; set; }
+        public short Position { get; set; }
+        public bool HasBackupChecksums { get; set; }
+    }
+    private sealed class RestoreFile
+    {
+        public string LogicalName { get; set; } = "";
+        public string Type { get; set; } = "";
     }
 }
