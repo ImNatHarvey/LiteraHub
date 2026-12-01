@@ -36,7 +36,9 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
             int owner = await db.QuerySingleAsync<int>("UPDATE dbo.Users SET MustChangePassword=0 OUTPUT INSERTED.UserId WHERE IsSystemOwner=1;");
             long version = await db.QuerySingleAsync<long>("SELECT SessionVersion FROM dbo.Users WHERE UserId=@owner", new { owner });
             var session = new SessionContext(); var actor = new UserSession(owner, "admin", "Admin", null) { SessionVersion = version }; session.SignIn(actor);
-            var repo = new LibraryConfigurationRepository(factory, session);
+            var repo = new LibraryConfigurationRepository(factory, session, hasher);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.CreateVerifiedBackupAsync("NotTheOwnerPassword123!"));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.VerifyExistingBackupAsync("not-a-backup", "NotTheOwnerPassword123!"));
             var initial = await repo.GetAsync(); Assert.Equal(13, initial.Count); Assert.Equal("1", initial["BlockOverdueBorrowing"]);
             var next = LibraryPolicyTests.Valid(); next["LoanDays"] = "14"; next["BlockOverdueBorrowing"] = "0";
             Assert.True(await repo.SaveAsync(initial, next));
@@ -62,7 +64,11 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
             Assert.False(permissions.Can(RolePermission.LibraryConfigurationView));
             Assert.False(permissions.Can(RolePermission.LibraryConfigurationEdit));
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.SaveAsync(saved, next));
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.CreateVerifiedBackupAsync("TestPassword123"));
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetBackupHistoryAsync());
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.VerifyExistingBackupAsync("not-a-backup", "TestPassword123"));
             session.SignIn(actor with { SessionVersion = version + 1 });
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.CreateVerifiedBackupAsync("NotTheOwnerPassword123!"));
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetAsync());
             session.SignIn(new UserSession(owner, "admin", "Borrower", 1) { SessionVersion = version });
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetAsync());

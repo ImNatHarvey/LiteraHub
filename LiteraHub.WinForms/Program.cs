@@ -108,7 +108,7 @@ internal static class Program
         var circulationMaintenance = new CirculationRepository(connectionFactory, session);
 
         var copyInventory = new CopyInventoryRepository(connectionFactory, session);
-        var configuration = new LibraryConfigurationRepository(connectionFactory, session);
+        var configuration = new LibraryConfigurationRepository(connectionFactory, session, hasher);
         var reports = new ReportRepository(connectionFactory, session);
         var activity = new ActivityLogRepository(connectionFactory, session);
         var staffNotices = new StaffNotificationRepository(connectionFactory, session);

@@ -26,20 +26,43 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
     private readonly Dictionary<string, Field> _fields = new(StringComparer.Ordinal);
     private Dictionary<string, string>? _baseline;
     private bool _arranging, _busy, _editing, _sync;
-    public bool IsBusy => _busy;
+    private readonly DatabaseManagementPage _database;
+    private readonly CenteredIconButton _policiesTab = new() { Text = "Library Policies", IconChar = IconChar.Cog, IconSize = 16, Width = 200, Height = 48, Margin = new Padding(0, 0, 8, 0) };
+    private readonly CenteredIconButton _databaseTab = new() { Text = "Database Management", IconChar = IconChar.Database, IconSize = 16, Width = 220, Height = 48, Margin = Padding.Empty };
+    private bool _showDatabase;
+    public bool IsBusy => _busy || _database.IsBusy;
 
-    public LibraryConfigurationPage(LibraryConfigurationRepository repository, IPermissionService permissions, Action back)
+    public LibraryConfigurationPage(LibraryConfigurationRepository repository, IPermissionService permissions, Action back, bool embedded = false)
     {
-        _repository = repository; _permissions = permissions;
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, RowCount = 3 };
+        _repository = repository; _permissions = permissions; _database = new DatabaseManagementPage(repository);
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = embedded ? new Padding(16, 0, 16, 16) : new Padding(16), ColumnCount = 1, RowCount = 4 };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 98)); root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, embedded ? 0 : 98)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, embedded ? 0 : 60)); root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
         _header.HeadingText = "Library Configuration"; _header.SubtitleText = "Loading institutional circulation policies…";
-        root.Controls.Add(_header, 0, 0); root.Controls.Add(_scroll, 0, 1); root.Controls.Add(_footer, 0, 2); Controls.Add(root);
+        var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
+        tabs.Controls.AddRange(new Control[] { _policiesTab, _databaseTab });
+        var content = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        content.Controls.Add(_database); content.Controls.Add(_scroll); _database.Visible = false;
+        root.Controls.Add(_header, 0, 0); root.Controls.Add(tabs, 0, 1); root.Controls.Add(content, 0, 2); root.Controls.Add(_footer, 0, 3); Controls.Add(root);
+        if (embedded) { _header.Visible = false; tabs.Visible = false; }
+        _database.BusyChanged += (_, _) => { _policiesTab.Enabled = _databaseTab.Enabled = !IsBusy; _header.BackEnabled = !IsBusy; };
+        _policiesTab.Click += (_, _) => SelectTab(false);
+        _databaseTab.Click += (_, _) => SelectTab(true);
+        void SelectTab(bool database)
+        {
+            if (IsBusy || _showDatabase == database || !ConfirmDiscard()) return;
+            if (_editing && _baseline != null) { SetValues(_baseline); _editing = false; UpdateState(); }
+            _showDatabase = database;
+            _scroll.Visible = !database; _database.Visible = database; _footer.Visible = !database;
+            root.RowStyles[3].Height = database ? 0 : 60;
+            _header.SubtitleText = database ? "Database maintenance · System Owner only." : "Institutional policies · System Owner only. Select Edit to make changes.";
+            ApplyTheme();
+            if (database) _ = _database.RefreshAsync(); else Arrange();
+        }
         _scroll.SetContent(_body);
         _footer.Controls.AddRange(new Control[] { _primary, _cancel, _preset, _unused });
         _footer.Configure(_unused, _preset, _primary, _cancel, () => false);
-        _header.BackRequested += (_, _) => { if (!_busy && ConfirmDiscard()) back(); };
+        _header.BackRequested += (_, _) => { if (!IsBusy && ConfirmDiscard()) back(); };
         _cancel.Click += (_, _) => { if (!_busy && _baseline != null) { SetValues(_baseline); _editing = false; UpdateState(); } };
         _primary.Click += async (_, _) => { if (_busy) return; if (_baseline == null) { await LoadAsync(); return; } if (!_editing) { _editing = true; UpdateState(); } else await SaveAsync(); };
         _preset.Click += (_, _) => ApplyPreset();
@@ -113,6 +136,7 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
         try { if (value > slider.Maximum) slider.Maximum = value; slider.Value = value; }
         finally { _sync = false; }
     }
+    public bool ConfirmLeave() => !IsBusy && ConfirmDiscard();
     private bool ConfirmDiscard() => !_editing || ThemedMessageDialog.Confirm(FindForm(), "Discard Changes", "Leave without saving changes to library policies?", false, "Discard");
     private void SetValues(IReadOnlyDictionary<string, string> values)
     {
@@ -135,7 +159,7 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
     private void UpdateState()
     {
         bool editAllowed = _baseline != null && _permissions.Can(RolePermission.LibraryConfigurationEdit);
-        _header.BackEnabled = !_busy;
+        _header.BackEnabled = !IsBusy; _policiesTab.Enabled = _databaseTab.Enabled = !IsBusy;
         _primary.Text = _baseline == null ? "Retry" : _editing ? "Save Changes" : "Edit";
         _primary.IconChar = _baseline == null ? IconChar.SyncAlt : _editing ? IconChar.Save : IconChar.Edit;
         _primary.Visible = _baseline == null || editAllowed; _primary.Enabled = !_busy;
@@ -212,7 +236,10 @@ internal sealed class LibraryConfigurationPage : ThemedUserControl
     }
     protected override void ApplyTheme()
     {
-        base.ApplyTheme(); var c = Theme.Colors; _body.BackColor = c.Background; _header.ApplyTheme();
+        base.ApplyTheme();
+        _policiesTab.Font = _databaseTab.Font = Theme.BodyStrong;
+        SemanticActionStyle.Apply(_policiesTab, _showDatabase ? SemanticAction.Neutral : SemanticAction.Accent);
+        SemanticActionStyle.Apply(_databaseTab, _showDatabase ? SemanticAction.Accent : SemanticAction.Neutral); var c = Theme.Colors; _body.BackColor = c.Background; _header.ApplyTheme();
         foreach (var item in _cards)
         {
             foreach (var field in item.Fields) { field.Caption.Font = Theme.Body; field.Caption.ForeColor = c.Text; field.Caption.BackColor = c.Surface; field.View.Font = Theme.BodyStrong; field.View.BackColor = c.SurfaceAlt; field.View.ForeColor = c.Text; if (field.Help != null) { field.Help.Font = Theme.Caption; field.Help.ForeColor = c.TextMuted; field.Help.BackColor = c.Surface; } if (field.Slider != null) { field.Slider.BackColor = c.Surface; field.Slider.Invalidate(); } }

@@ -55,7 +55,6 @@ public sealed class ShellForm : Form
         new("users", "Users", AppIcons.Users,
             RolePermission.UsersView,
             "Staff accounts.") ,
-        new("configuration", "Library Configuration", IconChar.Cog, RolePermission.LibraryConfigurationView, "Institutional circulation policies."),
         new("profile", "Profile && Settings", IconChar.UserAlt, null, "Personal account and security.")
     };
 
@@ -288,7 +287,7 @@ public sealed class ShellForm : Form
         Controls.Add(_root);
 
         Theme.Changed += OnThemeChanged;
-        FormClosing += (_, e) => { if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true }) e.Cancel = true; };
+        FormClosing += (_, e) => { if (_currentPage is StaffSettingsPage settings && !LoggedOut && !settings.ConfirmLeave()) { e.Cancel = true; return; } if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is StaffSettingsPage { IsBusy: true } || _currentPage is ProfilePage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true }) e.Cancel = true; };
 
         ApplyTheme();
         ResumeLayout(performLayout: true);
@@ -395,7 +394,7 @@ public sealed class ShellForm : Form
         if (_staffNotices is not null) await _staffNotices.MarkReadAsync(_noticeThroughId);
     }
     private bool CanOpenAlert(string kind) => kind == "low-stock" ? _permissions.Can(RolePermission.BooksView) : _permissions.Can(RolePermission.BorrowReturnView);
-    private bool AlertNavigationBlocked => _currentPage is ReportsPage { IsBusy: true } || _currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true } || _currentPage is StaffNotificationsPage { IsBusy: true };
+    private bool AlertNavigationBlocked => _currentPage is ReportsPage { IsBusy: true } || _currentPage is StaffSettingsPage { IsBusy: true } || _currentPage is ProfilePage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true } || _currentPage is StaffNotificationsPage { IsBusy: true };
     private async Task OpenStaffNoticeAsync(string kind, long? through = null)
     {
         if (AlertNavigationBlocked || !CanOpenAlert(kind)) return;
@@ -412,7 +411,8 @@ public sealed class ShellForm : Form
 
     private void Logout()
     {
-        if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true }) return;
+        if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is StaffSettingsPage { IsBusy: true } || _currentPage is ProfilePage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true }) return;
+        if (_currentPage is StaffSettingsPage settings && !settings.ConfirmLeave()) return;
         if (!ThemedMessageDialog.Confirm(this, "Log out", "Log out of your staff account?", false, "Log out")) return;
         _auth.Logout();
         LoggedOut = true;
@@ -423,7 +423,10 @@ public sealed class ShellForm : Form
 
     private void ShowPage(string key, string? filter)
     {
-        if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is LibraryConfigurationPage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true })
+        if (_currentPage is ReportsPage { IsBusy: true } || _currentPage is StaffSettingsPage { IsBusy: true } || _currentPage is ProfilePage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true })
+        { if (_selectedPageKey is not null) _nav.SelectItem(_selectedPageKey); return; }
+        if (key == "configuration") key = "profile";
+        if (_currentPage is StaffSettingsPage settings && !settings.ConfirmLeave())
         { if (_selectedPageKey is not null) _nav.SelectItem(_selectedPageKey); return; }
         var page = _pages.FirstOrDefault(
             p => p.Key == key);
@@ -435,7 +438,7 @@ public sealed class ShellForm : Form
 
         if (key == "profile")
         {
-            var profilePage = new ProfilePage(_profile);
+            var profilePage = new StaffSettingsPage(_profile, _configuration, _permissions);
             profilePage.UsernameChanged += (_, _) =>
             {
                 var account = _session.Current;
@@ -459,10 +462,6 @@ public sealed class ShellForm : Form
         else if (key == "reports" && _reports is not null)
         {
             next = new ReportsPage(_reports, _permissions);
-        }
-        else if (key == "configuration" && _configuration is not null)
-        {
-            next = new LibraryConfigurationPage(_configuration, _permissions, () => ShowPage("home"));
         }
         else if (key == "categories")
         {

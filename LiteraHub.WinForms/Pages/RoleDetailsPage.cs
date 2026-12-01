@@ -98,7 +98,7 @@ public sealed class RoleDetailsPage : ThemedUserControl
             ("Roles", "Roles & Permissions", "Manage roles within existing delegation safeguards.", Keys("Roles")),
             ("Reports", "Reports", "Report permissions are reserved for the reporting module.", Keys("Reports")),
             ("ActivityLog", "Activity Log", "Reserved for the Activity Log module.", Keys("ActivityLog")),
-            ("LibraryConfiguration", "Library Configuration", "System Owner only. Assigning these keys cannot grant access to another account.", Keys("LibraryConfiguration"))
+
         };
         foreach (var group in groups)
         {
