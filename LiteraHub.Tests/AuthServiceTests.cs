@@ -184,6 +184,64 @@ public sealed class AuthServiceTests
         Assert.False(repo.Account.MustChangePassword);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LogoutInvalidatesInFlightLogin(bool mustChange)
+    {
+        var (auth, session, repo) = Create(mustChange);
+        repo.PauseAuthentication = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var login = auth.LoginAsync("librarian", "Previous123");
+        await repo.AuthenticationEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        auth.Logout();
+        repo.PauseAuthentication.SetResult(true);
+        Assert.False((await login).Success);
+        Assert.Null(session.Current);
+        Assert.False((await auth.ChangePasswordAsync(10, "Previous123", "NewPassword123")).Success);
+    }
+
+    [Fact]
+    public async Task OverlappingLoginIsRejectedWithoutReplacingFirstOperation()
+    {
+        var (auth, session, repo) = Create();
+        repo.PauseAuthentication = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = auth.LoginAsync("librarian", "Previous123");
+        await repo.AuthenticationEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False((await auth.LoginAsync("librarian", "Wrong123")).Success);
+        repo.PauseAuthentication.SetResult(true);
+        Assert.True((await first).Success);
+        Assert.Equal(10, session.Current?.UserId);
+    }
+
+    [Fact]
+    public async Task LogoutDuringPasswordUpdateDoesNotRestoreSession()
+    {
+        var (auth, session, repo) = Create(mustChange: true);
+        Assert.True((await auth.LoginAsync("librarian", "Previous123")).MustChangePassword);
+        repo.PausePasswordUpdate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var change = auth.ChangePasswordAsync(10, "Previous123", "NewPassword123");
+        await repo.PasswordUpdateEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        auth.Logout();
+        repo.PausePasswordUpdate.SetResult(true);
+        Assert.False((await change).Success);
+        Assert.Null(session.Current);
+    }
+
+    [Fact]
+    public async Task LogoutDuringStudentSetupDoesNotRestoreSession()
+    {
+        var (auth, session, repo) = Create(mustChange: true);
+        repo.Account.RoleName = "Borrower"; repo.Account.StudentId = 23;
+        Assert.True((await auth.LoginAsync("librarian", "Previous123")).MustChangePassword);
+        repo.PausePasswordUpdate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var change = auth.CompleteStudentSetupAsync(10, "Previous123", "student.name", "NewPassword123");
+        await repo.PasswordUpdateEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        auth.Logout();
+        repo.PausePasswordUpdate.SetResult(true);
+        Assert.False((await change).Success);
+        Assert.Null(session.Current);
+    }
+
     private static (AuthService Auth, TestSession Session, TestRepository Repo) Create(bool mustChange = false)
     {
         var repo = new TestRepository(mustChange);
@@ -224,32 +282,45 @@ public sealed class AuthServiceTests
         public Task<UserAccount?> GetByIdAsync(int userId) =>
             Task.FromResult<UserAccount?>(userId == Account.UserId ? Account : null);
 
-        public Task<(UserAccount? User, int RetryAfterSeconds)> AuthenticateAsync(string username, string password,
-            Func<string, string, bool> verify, string dummyHash) =>
-            Task.FromResult<(UserAccount? User, int RetryAfterSeconds)>(username == Account.Username && verify(password, Account.PasswordHash)
-                ? (RetryAfterSeconds > 0 ? null : Account, RetryAfterSeconds) : (null, 0));
+        public TaskCompletionSource<bool>? PauseAuthentication { get; set; }
+        public TaskCompletionSource<bool> AuthenticationEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool>? PausePasswordUpdate { get; set; }
+        public TaskCompletionSource<bool> PasswordUpdateEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<(UserAccount? User, int RetryAfterSeconds)> AuthenticateAsync(string username, string password,
+            Func<string, string, bool> verify, string dummyHash)
+        {
+            AuthenticationEntered.TrySetResult(true);
+            if (PauseAuthentication is { } pause) await pause.Task;
+            return username == Account.Username && verify(password, Account.PasswordHash)
+                ? (RetryAfterSeconds > 0 ? null : Account, RetryAfterSeconds) : (null, 0);
+        }
 
         public int RetryAfterSeconds { get; set; }
         public bool SetupConflict { get; set; }
 
-        public Task<bool> CompleteStudentSetupAsync(UserSession expected, string expectedHash, string newUsername, string passwordHash)
+        public async Task<bool> CompleteStudentSetupAsync(UserSession expected, string expectedHash, string newUsername, string passwordHash)
         {
+            PasswordUpdateEntered.TrySetResult(true);
+            if (PausePasswordUpdate is { } pause) await pause.Task;
             if (SetupConflict || !Account.MustChangePassword || !Account.IsActive || Account.RoleName != "Borrower" ||
                 Account.UserId != expected.UserId || Account.StudentId != expected.StudentId || Account.SessionVersion != expected.SessionVersion ||
                 Account.Username != expected.Username || Account.PasswordHash != expectedHash)
-                return Task.FromResult(false);
+                return false;
             Account.Username = newUsername;
             Account.PasswordHash = passwordHash;
             Account.MustChangePassword = false;
-            return Task.FromResult(true);
+            return true;
         }
 
-        public Task<bool> UpdatePasswordAsync(int userId, string expectedHash, string passwordHash, bool mustChangePassword, long expectedSessionVersion = 0)
+        public async Task<bool> UpdatePasswordAsync(int userId, string expectedHash, string passwordHash, bool mustChangePassword, long expectedSessionVersion = 0)
         {
-            if (userId != Account.UserId || expectedHash != Account.PasswordHash || expectedSessionVersion != Account.SessionVersion) return Task.FromResult(false);
+            PasswordUpdateEntered.TrySetResult(true);
+            if (PausePasswordUpdate is { } pause) await pause.Task;
+            if (userId != Account.UserId || expectedHash != Account.PasswordHash || expectedSessionVersion != Account.SessionVersion) return false;
             Account.PasswordHash = passwordHash;
             Account.MustChangePassword = mustChangePassword;
-            return Task.FromResult(true);
+            return true;
         }
     }
 }
