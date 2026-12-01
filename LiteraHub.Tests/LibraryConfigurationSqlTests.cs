@@ -40,8 +40,12 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.CreateVerifiedBackupAsync("NotTheOwnerPassword123!"));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.VerifyExistingBackupAsync("not-a-backup", "NotTheOwnerPassword123!"));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.TestRestoreAsync("not-a-backup", "NotTheOwnerPassword123!"));
-            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.CreateFreshDatabaseAsync("NotTheOwnerPassword123!"));
-            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.CreateRecoveredDatabaseAsync("not-a-backup", "NotTheOwnerPassword123!"));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.FactoryResetAsync("NotTheOwnerPassword123!", "RESET"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => repo.FactoryResetAsync("NotTheOwnerPassword123!", "WRONG"));
+            // A correctly authenticated owner must still never drop a noncanonical database.
+            await db.ExecuteAsync("UPDATE dbo.Users SET PasswordHash=@hash WHERE UserId=@owner", new { hash = hasher.Hash("ResetFixturePassword123!"), owner });
+            await Assert.ThrowsAsync<InvalidOperationException>(() => repo.FactoryResetAsync("ResetFixturePassword123!", "RESET"));
+            Assert.Equal(database, await db.ExecuteScalarAsync<string>("SELECT DB_NAME();"));
             var state = await repo.GetDatabaseStateAsync();
             Assert.Equal(database, state.DatabaseName);
             Assert.Equal(state.ExpectedSchemaVersion, state.SchemaVersion);
@@ -77,8 +81,7 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetDatabaseStateAsync());
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.VerifyExistingBackupAsync("not-a-backup", "TestPassword123"));
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.TestRestoreAsync("not-a-backup", "TestPassword123"));
-            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.CreateFreshDatabaseAsync("TestPassword123"));
-            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.CreateRecoveredDatabaseAsync("not-a-backup", "TestPassword123"));
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.FactoryResetAsync("TestPassword123", "RESET"));
             session.SignIn(actor with { SessionVersion = version + 1 });
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.CreateVerifiedBackupAsync("NotTheOwnerPassword123!"));
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetAsync());

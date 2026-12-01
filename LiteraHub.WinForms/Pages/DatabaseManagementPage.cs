@@ -17,10 +17,9 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
     private readonly CenteredIconButton _refresh = new() { Text = "", AccessibleName = "Refresh History", IconChar = IconChar.SyncAlt, IconSize = 16 };
     private readonly ThemedDataGridView _grid = new() { Dock = DockStyle.None, ReadOnlyDisplayMode = false };
     private readonly CenteredIconButton _testRestore = new() { Text = "Test Restore", IconChar = IconChar.History, IconSize = 16 };
-    private readonly CenteredIconButton _reset = new() { Text = "Create Fresh Database", IconChar = IconChar.SyncAlt, IconSize = 16 };
-    private readonly CenteredIconButton _recover = new() { Text = "Create Recovered Copy", IconChar = IconChar.Database, IconSize = 16 };
-    private readonly Label _restoreNote = new() { Text = "Verify, test, or retain a recovered copy. The active database is not replaced.", UseMnemonic = false };
-    private readonly Label _resetNote = new() { Text = "Create a clean database alongside the current one. No existing records are erased.", UseMnemonic = false };
+    private readonly CenteredIconButton _reset = new() { Text = "Factory Reset", IconChar = IconChar.SyncAlt, IconSize = 16 };
+    private readonly Label _restoreNote = new() { Text = "Verify or test recovery of a selected backup. Live restore is not enabled.", UseMnemonic = false };
+    private readonly Label _resetNote = new() { Text = "Erase LiteraHub, including accounts and history. A verified backup is required. Reopen for first-time setup.", UseMnemonic = false };
     private readonly Label _selection = new() { Text = "No backup selected", UseMnemonic = false, AutoEllipsis = true };
     private readonly ToolTip _tips = new();
     private readonly ThemedSectionCard _actions, _restoreCard, _resetCard;
@@ -55,9 +54,9 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         _actions = new ThemedSectionCard(new Label { Text = "Database Backup" }, IconChar.Database);
         _history = new ThemedSectionCard(new Label { Text = "Backup History" }, IconChar.History);
         _restoreCard = new ThemedSectionCard(new Label { Text = "Database Restore" }, IconChar.History);
-        _resetCard = new ThemedSectionCard(new Label { Text = "Fresh Database" }, IconChar.SyncAlt);
+        _resetCard = new ThemedSectionCard(new Label { Text = "Database Reset" }, IconChar.SyncAlt);
         _actions.AddFields(_note, _backup);
-        _restoreCard.AddFields(_restoreNote, _verify, _testRestore, _recover);
+        _restoreCard.AddFields(_restoreNote, _verify, _testRestore);
         _resetCard.AddFields(_resetNote, _reset);
         _history.AddFields(_historyNote, _status, _selection, _grid, _refresh);
         _tips.SetToolTip(_refresh, "Refresh History");
@@ -104,8 +103,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         _refresh.Click += async (_, _) => await RefreshAsync();
         _verify.Click += async (_, _) => await VerifyAsync();
         _testRestore.Click += async (_, _) => await TestRestoreAsync();
-        _recover.Click += async (_, _) => await PrepareCopyAsync(false);
-        _reset.Click += async (_, _) => await PrepareCopyAsync(true);
+        _reset.Click += async (_, _) => await FactoryResetAsync();
         _body.Resize += (_, _) => Arrange(); _scroll.Resize += (_, _) => Arrange();
         ApplyTheme(); Arrange();
     }
@@ -121,7 +119,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
     private void UpdateSelection()
     {
         string? path = SelectedPath;
-        _verify.Enabled = _testRestore.Enabled = _recover.Enabled = !IsBusy && path is not null;
+        _verify.Enabled = _testRestore.Enabled = !IsBusy && path is not null;
         _reset.Enabled = !IsBusy;
         _selection.Text = path is null ? "No backup selected" : "Selected backup: " + path.Replace('\\', '/').Split('/').Last();
         _tips.SetToolTip(_selection, path ?? "Select a backup from the list.");
@@ -242,24 +240,26 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         finally { if (!IsDisposed) SetBusy(false); }
     }
 
-    private async Task PrepareCopyAsync(bool fresh)
+    private async Task FactoryResetAsync()
     {
         if (IsBusy || IsDisposed) return;
-        string? path = SelectedPath;
-        if (!fresh && path is null) return;
         SetBusy(true);
+        bool completed = false;
         try
         {
-            using var dialog = new DatabaseAuthorizationDialog(fresh ? "Prepare Fresh Database" : "Prepare Recovered Database",
-                "A verified recovery backup will be created first. The new database is separate; your current library remains active.",
-                fresh ? "Create Fresh" : "Create Copy", password => fresh ? _repository.CreateFreshDatabaseAsync(password) : _repository.CreateRecoveredDatabaseAsync(path!, password));
+            using var dialog = new DatabaseAuthorizationDialog("Confirm Factory Reset",
+                "This deletes the LiteraHub database, including the System Owner account and all library records. Close all other LiteraHub instances and SSMS connections first. A verified SQL backup is required. Reopen LiteraHub for first-time setup.",
+                "Factory Reset", password => _repository.FactoryResetAsync(password, "RESET"), "RESET");
             if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
-            _status.Text = "Separate database prepared: " + dialog.Result;
-            ThemedMessageDialog.ShowAlert(FindForm(), "Database Prepared", "Database name: " + dialog.Result + "\nClose all LiteraHub instances before changing Database.Name in appsettings.json. Keep the original database for recovery.");
-            await ReadHistoryAsync();
+            completed = true;
+            ThemedMessageDialog.ShowAlert(FindForm(), "Factory Reset Completed", "LiteraHub was removed. Reopen the application to initialize the same database and set up a new System Owner. Keep this recovery backup safe:\n" + dialog.Result);
         }
         catch (Exception ex) { if (!IsDisposed) ShowError(ex); }
-        finally { if (!IsDisposed) SetBusy(false); }
+        finally
+        {
+            if (!IsDisposed) SetBusy(false);
+            if (completed) FindForm()?.Close();
+        }
     }
 
     private void ShowError(Exception ex)
@@ -274,7 +274,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         try
         {
             int width = Math.Max(1, _body.ClientSize.Width), pad = 16, gap = 12;
-            int columns = width >= 780 ? 3 : 1, cardHeight = 280;
+            int columns = width >= 780 ? 3 : 1, cardHeight = 232;
             int stateHeight = 140, cardTop = stateHeight + gap;
             _stateCard.SetBounds(0, 0, width, stateHeight);
             int sy = _stateCard.ArrangeHeading(width, pad), sw = Math.Max(1, width - 2 * pad);
@@ -292,7 +292,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
             int aw = Math.Max(1, _actions.Width - pad * 2), rw = Math.Max(1, _restoreCard.Width - pad * 2), zw = Math.Max(1, _resetCard.Width - pad * 2);
             _note.SetBounds(pad, 48, aw, 76); _backup.SetBounds(pad, cardHeight - pad - 40, aw, 40);
             _restoreNote.SetBounds(pad, 48, rw, 66);
-            _verify.SetBounds(pad, cardHeight - pad - 136, rw, 40); _testRestore.SetBounds(pad, cardHeight - pad - 88, rw, 40); _recover.SetBounds(pad, cardHeight - pad - 40, rw, 40);
+            _verify.SetBounds(pad, cardHeight - pad - 88, rw, 40); _testRestore.SetBounds(pad, cardHeight - pad - 40, rw, 40);
             _resetNote.SetBounds(pad, 48, zw, 82); _reset.SetBounds(pad, cardHeight - pad - 40, zw, 40);
             int top = cardTop + ((cards.Length + columns - 1) / columns) * (cardHeight + gap);
             _history.SetBounds(0, top, width, Math.Max(284, _scroll.ClientSize.Height - top));
@@ -302,7 +302,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
             _status.SetBounds(pad, y + 26, w, 32);
             _grid.SetBounds(pad, y + 60, w, Math.Max(1, _history.Height - y - 60 - pad - 30));
             _selection.SetBounds(pad, _history.Height - pad - 26, w, 26);
-            _verify.BringToFront(); _testRestore.BringToFront(); _recover.BringToFront();
+            _verify.BringToFront(); _testRestore.BringToFront();
             _body.Height = _history.Bottom; _scroll.RefreshMetrics();
             if (_body.ClientSize.Width != width && IsHandleCreated) BeginInvoke(new Action(Arrange));
         }
@@ -314,7 +314,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         base.ApplyTheme(); var c = Theme.Colors;
         _body.BackColor = c.Background;
         foreach (var label in new[] { _note, _status, _historyNote, _restoreNote, _resetNote, _selection, _databaseState, _recoveryState, _backupState }) { label.BackColor = c.Surface; label.ForeColor = c.TextMuted; label.Font = Theme.Body; }
-        _backup.Font = _refresh.Font = _verify.Font = _testRestore.Font = _recover.Font = _reset.Font = Theme.BodyStrong;
+        _backup.Font = _refresh.Font = _verify.Font = _testRestore.Font = _reset.Font = Theme.BodyStrong;
         _selection.ForeColor = c.Accent;
         _count.Font = _pageLabel.Font = Theme.Body; _rowsLabel.Font = Theme.Caption;
         _count.ForeColor = _rowsLabel.ForeColor = c.TextMuted; _pageLabel.ForeColor = c.Text;
@@ -323,8 +323,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         if (_grid.Columns.Count > 2) { _grid.Columns[2].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter; _grid.Columns[2].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
         SemanticActionStyle.Apply(_verify, SemanticAction.Neutral);
         SemanticActionStyle.Apply(_testRestore, SemanticAction.Neutral);
-        SemanticActionStyle.Apply(_recover, SemanticAction.Neutral);
-        SemanticActionStyle.Apply(_reset, SemanticAction.Accent);
+        SemanticActionStyle.Apply(_reset, SemanticAction.Cancel);
         SemanticActionStyle.Apply(_backup, SemanticAction.Accent); SemanticActionStyle.Apply(_refresh, SemanticAction.Neutral);
     }
 }

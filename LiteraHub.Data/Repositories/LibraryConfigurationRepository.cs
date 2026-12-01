@@ -208,15 +208,10 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
         return path;
     }
     // Rehearse a restore without replacing or modifying the operational database.
-    public Task<string> TestRestoreAsync(string path, string password) => RestoreCopyAsync(path, password, false);
-
-    public Task<string> CreateRecoveredDatabaseAsync(string path, string password) => RestoreCopyAsync(path, password, true);
-
-    private async Task<string> RestoreCopyAsync(string path, string password, bool keepCopy)
+    public async Task<string> TestRestoreAsync(string path, string password)
     {
         var actor = Actor;
         await VerifyExistingBackupAsync(path, password);
-        if (keepCopy) await CreateVerifiedBackupAsync(password);
         if (session.Current != actor) throw new UnauthorizedAccessException("Session changed.");
         await using var live = factory.CreateConnection(); await live.OpenAsync();
         await using (var tx = await live.BeginTransactionAsync(IsolationLevel.Serializable))
@@ -225,7 +220,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
             await tx.CommitAsync();
         }
         string source = live.Database;
-        string temporary = (keepCopy ? "LiteraHub_Recovered_" : "LiteraHub_RestoreTest_") + Guid.NewGuid().ToString("N");
+        string temporary = "LiteraHub_RestoreTest_" + Guid.NewGuid().ToString("N");
         var builder = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(live.ConnectionString) { InitialCatalog = "master", Pooling = false };
         await using var master = new Microsoft.Data.SqlClient.SqlConnection(builder.ConnectionString);
         await master.OpenAsync();
@@ -254,7 +249,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
             await AuthorizeAsync(live, tx, actor, true);
             await tx.CommitAsync();
         }
-        bool restored = false, retain = false;
+        bool restored = false;
         try
         {
             await master.ExecuteAsync($"RESTORE DATABASE [{temporary}] FROM DISK=@path WITH FILE=1, RECOVERY, RESTRICTED_USER, CHECKSUM, STOP_ON_ERROR, {move};", new { path }, commandTimeout: 600);
@@ -265,15 +260,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
             if (version != current || owner != 1) throw new InvalidOperationException("Restored copy failed schema or owner validation.");
             var issues = (await master.QueryAsync($"DBCC CHECKDB ([{temporary}]) WITH NO_INFOMSGS, ALL_ERRORMSGS, TABLERESULTS;", commandTimeout: 600)).ToArray();
             if (issues.Length != 0) throw new InvalidOperationException("Restored copy failed database consistency checks.");
-            if (keepCopy)
-            {
-                await using var tx = await live.BeginTransactionAsync(IsolationLevel.Serializable);
-                await AuthorizeAsync(live, tx, actor, true);
-                if (session.Current != actor) throw new UnauthorizedAccessException("Session changed.");
-                await tx.CommitAsync();
-                await master.ExecuteAsync($"ALTER DATABASE [{temporary}] SET MULTI_USER;");
-                retain = true;
-            }
+
         }
         catch (Exception ex)
         {
@@ -281,7 +268,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
         }
         finally
         {
-            if (restored && !retain)
+            if (restored)
             {
                 // Only the unique database successfully created by this call is removed.
                 try { await master.ExecuteAsync($"DROP DATABASE [{temporary}];", commandTimeout: 120); }
@@ -291,53 +278,96 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
         await using (var tx = await live.BeginTransactionAsync(IsolationLevel.Serializable))
         {
             await AuthorizeAsync(live, tx, actor, true);
-            await AuditWriter.WriteAsync(live, tx, actor, new AuditEvent(AuditModule.LibraryConfiguration, keepCopy ? AuditAction.DatabaseRecoveryCopyCreated : AuditAction.DatabaseRestoreTested, null));
+            await AuditWriter.WriteAsync(live, tx, actor, new AuditEvent(AuditModule.LibraryConfiguration, AuditAction.DatabaseRestoreTested, null));
             await tx.CommitAsync();
         }
-        if (keepCopy) return temporary;
         return "The backup was restored to a temporary database, passed schema, owner and consistency checks, and the temporary copy was removed. No live library records were replaced.";
     }
-    // Prepare a separate clean database; never drop or modify the live records.
-    public async Task<string> CreateFreshDatabaseAsync(string password)
+    // Factory reset is intentionally limited to the canonical operational database.
+    // Never drop a test, recovered, renamed, or system database.
+    public async Task<string> FactoryResetAsync(string password, string confirmation)
     {
+        if (!string.Equals(confirmation, "RESET", StringComparison.Ordinal))
+            throw new InvalidOperationException("Type RESET to confirm factory reset.");
+        if (hasher is null || string.IsNullOrEmpty(password) || System.Text.Encoding.UTF8.GetByteCount(password) > 72)
+            throw new UnauthorizedAccessException("Current System Owner password is required.");
         var actor = Actor;
-        await CreateVerifiedBackupAsync(password);
-        await using var live = factory.CreateConnection(); await live.OpenAsync();
-        string hash, username;
-        await using (var tx = await live.BeginTransactionAsync(IsolationLevel.Serializable))
+        await using var template = factory.CreateConnection();
+        var original = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(template.ConnectionString);
+        // Clear only this application's pools; never forcibly disconnect other users.
+        using (var pooled = new Microsoft.Data.SqlClient.SqlConnection(original.ConnectionString))
+            Microsoft.Data.SqlClient.SqlConnection.ClearPool(pooled);
+        original.Pooling = false;
+        await using var db = new Microsoft.Data.SqlClient.SqlConnection(original.ConnectionString);
+        await db.OpenAsync();
+        async Task ConfirmOwnerAsync(bool audit)
         {
-            await AuthorizeAsync(live, tx, actor, true);
-            var owner = await live.QuerySingleAsync<(string Username, string PasswordHash)>(
-                "SELECT Username,PasswordHash FROM dbo.Users WHERE UserId=@id", new { id = actor.UserId }, tx);
-            username = owner.Username; hash = owner.PasswordHash;
-            if (hasher is null || !hasher.Verify(password, hash) || session.Current != actor)
-                throw new UnauthorizedAccessException("Current System Owner password is required.");
+            await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+            await AuthorizeAsync(db, tx, actor, true);
+            var hash = await db.QuerySingleAsync<string>("SELECT u.PasswordHash FROM dbo.Users u JOIN dbo.SystemOwnerAnchor a ON a.UserId=u.UserId WHERE a.SingletonId=1 AND u.UserId=@id AND u.IsSystemOwner=1", new { id = actor.UserId }, tx);
+            if (!hasher.Verify(password, hash) || session.Current != actor)
+                throw new UnauthorizedAccessException("Incorrect System Owner password or session changed.");
+            if (audit) await AuditWriter.WriteAsync(db, tx, actor, new AuditEvent(AuditModule.LibraryConfiguration, AuditAction.DatabaseFactoryResetAuthorized, null));
             await tx.CommitAsync();
         }
-        string name = "LiteraHub_Fresh_" + Guid.NewGuid().ToString("N");
-        var cs = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(live.ConnectionString);
+        await ConfirmOwnerAsync(false);
+        if (!string.Equals(db.Database, "LiteraHub", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Factory reset is available only for the operational database named LiteraHub.");
+        var identity = await db.QuerySingleAsync<(int Id, DateTime Created, string Access, bool AsyncStats)>(
+            "SELECT database_id,create_date,user_access_desc,is_auto_update_stats_async_on FROM sys.databases WHERE database_id=DB_ID();");
+        if (identity.Access != "MULTI_USER" || identity.AsyncStats)
+            throw new InvalidOperationException("Database must be in MULTI_USER mode with asynchronous statistics updates off. Contact your SQL Server administrator.");
+        string? folder = await db.ExecuteScalarAsync<string>("SELECT CONVERT(nvarchar(4000), SERVERPROPERTY('InstanceDefaultBackupPath'));");
+        if (string.IsNullOrWhiteSpace(folder)) throw new InvalidOperationException("SQL Server backup directory is unavailable. Reset cancelled.");
+        string suffix = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture) + "_" + Guid.NewGuid().ToString("N");
+        string path = folder.TrimEnd('\\', '/') + (folder.Contains('\\') ? "\\" : "/") + "LiteraHub_PreReset_" + suffix + ".bak";
+        string name = "LiteraHub Manual PreReset " + suffix;
+        bool exclusive = false, dropped = false;
         try
         {
-            var boot = await LiteraHub.Data.Bootstrap.DatabaseBootstrapper.RunAsync(
-                new LiteraHub.Core.Settings.DatabaseOptions { Server = cs.DataSource, Name = name },
-                hasher!, (_, _) => true);
-            await using var fresh = new Microsoft.Data.SqlClient.SqlConnection(boot.ConnectionString);
-            await fresh.OpenAsync();
-            await using var liveTx = await live.BeginTransactionAsync(IsolationLevel.Serializable);
-            await AuthorizeAsync(live, liveTx, actor, true);
-            string currentHash = await live.QuerySingleAsync<string>("SELECT PasswordHash FROM dbo.Users WHERE UserId=@id", new { id = actor.UserId }, liveTx);
-            if (session.Current != actor || currentHash != hash) throw new UnauthorizedAccessException("Owner credentials changed.");
-            await using var tx = await fresh.BeginTransactionAsync(IsolationLevel.Serializable);
-            int changed = await fresh.ExecuteAsync("UPDATE dbo.Users SET Username=@username,PasswordHash=@hash,MustChangePassword=0 WHERE IsSystemOwner=1", new { username, hash }, tx);
-            if (changed != 1) throw new InvalidOperationException("Fresh owner validation failed.");
-            await tx.CommitAsync();
-            await AuditWriter.WriteAsync(live, liveTx, actor, new AuditEvent(AuditModule.LibraryConfiguration, AuditAction.DatabaseFreshCopyCreated, null));
-            await liveTx.CommitAsync();
-            return name;
+            // NO_WAIT fails rather than rolling back other clients' transactions.
+            await db.ExecuteAsync("ALTER DATABASE [LiteraHub] SET SINGLE_USER WITH NO_WAIT;", commandTimeout: 30);
+            exclusive = true;
+            await ConfirmOwnerAsync(true);
+            await db.ExecuteAsync("BACKUP DATABASE [LiteraHub] TO DISK=@path WITH COPY_ONLY, CHECKSUM, STOP_ON_ERROR, NAME=@name;", new { path, name }, commandTimeout: 600);
+            await db.ExecuteAsync("RESTORE VERIFYONLY FROM DISK=@path WITH CHECKSUM, STOP_ON_ERROR;", new { path }, commandTimeout: 600);
+            await ConfirmOwnerAsync(false);
+            if (session.Current != actor) throw new UnauthorizedAccessException("Session changed. Reset cancelled.");
+            // Switching to master releases our database slot. If another connection wins the slot,
+            // DROP DATABASE fails rather than forcibly disconnecting it. Do not retry automatically.
+            await db.ExecuteAsync("""
+                USE master;
+                IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE name=N'LiteraHub' AND database_id=@id AND create_date=@created AND user_access_desc=N'SINGLE_USER')
+                    THROW 51000, 'Database identity or access mode changed. Reset cancelled.', 1;
+                DROP DATABASE [LiteraHub];
+                """, new { id = identity.Id, created = identity.Created }, commandTimeout: 30);
+            dropped = true;
+            return path;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (exclusive)
         {
-            throw new InvalidOperationException("Fresh database preparation did not complete. Check the separate database " + name + " with your SQL administrator. Live library records were not replaced.", ex);
+            throw new InvalidOperationException("Factory reset was not confirmed. Do not retry blindly. Check SQL Server before continuing. Recovery backup location (if created): " + path, ex);
+        }
+        finally
+        {
+            if (exclusive && !dropped)
+            {
+                try
+                {
+                    var masterOptions = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(original.ConnectionString) { InitialCatalog = "master", Pooling = false };
+                    await db.CloseAsync();
+                    await using var master = new Microsoft.Data.SqlClient.SqlConnection(masterOptions.ConnectionString);
+                    await master.OpenAsync();
+                    await master.ExecuteAsync("""
+                        IF EXISTS (SELECT 1 FROM sys.databases WHERE name=N'LiteraHub' AND database_id=@id AND create_date=@created AND user_access_desc=N'SINGLE_USER')
+                            ALTER DATABASE [LiteraHub] SET MULTI_USER WITH NO_WAIT;
+                        """, new { id = identity.Id, created = identity.Created }, commandTimeout: 30);
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException("Reset failed and normal database access could not be confirmed. Contact your SQL Server administrator. Recovery backup location (if created): " + path, ex);
+                }
+            }
         }
     }
     private sealed class RestoreHeader
