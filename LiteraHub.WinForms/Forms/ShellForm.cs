@@ -394,6 +394,18 @@ public sealed class ShellForm : Form
         if (_staffNotices is not null) await _staffNotices.MarkReadAsync(_noticeThroughId);
     }
     private bool CanOpenAlert(string kind) => kind == "low-stock" ? _permissions.Can(RolePermission.BooksView) : _permissions.Can(RolePermission.BorrowReturnView);
+    // Called by the asynchronous staff session monitor only when the shell is idle.
+    internal bool CanValidateSession => !IsDisposed && !Disposing && Enabled && Form.ActiveForm == this && !AlertNavigationBlocked;
+    internal void EndInvalidSession()
+    {
+        if (!CanValidateSession) return;
+        _auth.Logout();
+        LoggedOut = true;
+        _host.Enabled = false;
+        ThemedMessageDialog.ShowAlert(this, "Staff Session Ended", "Your account or database session is no longer available. Please sign in again.", true);
+        Close();
+    }
+
     private bool AlertNavigationBlocked => _currentPage is ReportsPage { IsBusy: true } || _currentPage is StaffSettingsPage { IsBusy: true } || _currentPage is ProfilePage { IsBusy: true } || _currentPage is StudentsPage { AccountOperationInProgress: true } || _currentPage is BorrowReturnPage { IsBusy: true } || _currentPage is BooksPage { InventoryOperationInProgress: true } || _currentPage is StaffNotificationsPage { IsBusy: true };
     private async Task OpenStaffNoticeAsync(string kind, long? through = null)
     {

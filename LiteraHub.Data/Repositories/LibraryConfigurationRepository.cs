@@ -1,3 +1,4 @@
+using LiteraHub.Data.Bootstrap;
 using System.Data;
 using System.Data.Common;
 using Dapper;
@@ -9,6 +10,12 @@ namespace LiteraHub.Data.Repositories;
 
 public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory, ISessionContext session, IPasswordHasher? hasher = null)
 {
+    private async Task<DatabaseMaintenanceLock> AcquireMaintenanceAsync()
+    {
+        await using var template = factory.CreateConnection();
+        return await DatabaseMaintenanceLock.AcquireAsync(template.ConnectionString);
+    }
+
     private static readonly string[] Keys = LibraryPolicy.Fields.Select(f => f.Key).ToArray();
     private UserSession Actor => session.Current ?? throw new UnauthorizedAccessException("Sign in first.");
 
@@ -75,6 +82,10 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
     {
         public string DatabaseName { get; set; } = "";
         public int SchemaVersion { get; set; }
+        public string ServerName { get; set; } = "";
+        public DateTime DatabaseCreated { get; set; }
+        public DateTime? LastAutomaticAttemptUtc { get; set; }
+        public string? AutomaticAttemptResult { get; set; }
         public DateTime ServerNow { get; set; }
         public DateTime? LastBackup { get; set; }
         public bool AutomaticBackupEnabled { get; set; }
@@ -92,12 +103,17 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
         await AuthorizeAsync(db, tx, actor, false);
         var state = await db.QuerySingleAsync<DatabaseState>("""
             SELECT DB_NAME() AS DatabaseName,
+                CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')) AS ServerName,
+                (SELECT create_date FROM sys.databases WHERE database_id=DB_ID()) AS DatabaseCreated,
+                (SELECT TRY_CONVERT(datetime2,SettingValue,126) FROM dbo.Settings WHERE SettingKey=N'AutomaticBackupAttemptUtc') AS LastAutomaticAttemptUtc,
+                (SELECT SettingValue FROM dbo.Settings WHERE SettingKey=N'AutomaticBackupAttemptResult') AS AutomaticAttemptResult,
                 (SELECT MAX(Version) FROM dbo.SchemaVersion) AS SchemaVersion,
                 GETDATE() AS ServerNow,
                 CAST(CASE WHEN COALESCE((SELECT SettingValue FROM dbo.Settings WHERE SettingKey=N'AutomaticBackupEnabled'), N'1') = N'1' THEN 1 ELSE 0 END AS bit) AS AutomaticBackupEnabled,
                 (SELECT TRY_CONVERT(datetime2,SettingValue,126) FROM dbo.Settings WHERE SettingKey=N'AutomaticBackupLastUtc') AS LastAutomaticBackupUtc,
                 (SELECT MAX(b.backup_finish_date) FROM msdb.dbo.backupset b
                  WHERE b.database_name=DB_NAME() AND b.type='D' AND b.is_copy_only=1
+                 AND b.database_guid=(SELECT database_guid FROM sys.database_recovery_status WHERE database_id=DB_ID())
                  AND (b.name LIKE N'LiteraHub Manual %' OR b.name LIKE N'LiteraHub Automatic %')) AS LastBackup,
                 r.restore_date AS LastRestore, r.backup_finish_date AS RestoredBackupDate
             FROM (SELECT 1 AS n) q
@@ -142,6 +158,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
 
     public async Task<string> CreateVerifiedBackupAsync(string password)
     {
+        await using var maintenance = await AcquireMaintenanceAsync();
         if (hasher is null) throw new InvalidOperationException("Backup password verification is not configured.");
         if (string.IsNullOrEmpty(password) || System.Text.Encoding.UTF8.GetByteCount(password) > 72)
             throw new UnauthorizedAccessException("Current System Owner password is required.");
@@ -184,6 +201,12 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
     // Only verify a backup belonging to the current database's known backup history.
     public async Task<string> VerifyExistingBackupAsync(string path, string password)
     {
+        await using var maintenance = await AcquireMaintenanceAsync();
+        return await VerifyExistingBackupAsyncCore(path, password);
+    }
+
+    private async Task<string> VerifyExistingBackupAsyncCore(string path, string password)
+    {
         if (hasher is null) throw new InvalidOperationException("Backup password verification is not configured.");
         if (string.IsNullOrEmpty(password) || System.Text.Encoding.UTF8.GetByteCount(password) > 72)
             throw new UnauthorizedAccessException("Current System Owner password is required.");
@@ -214,8 +237,14 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
     // Rehearse a restore without replacing or modifying the operational database.
     public async Task<string> TestRestoreAsync(string path, string password)
     {
+        await using var maintenance = await AcquireMaintenanceAsync();
+        return await TestRestoreAsyncCore(path, password);
+    }
+
+    private async Task<string> TestRestoreAsyncCore(string path, string password)
+    {
         var actor = Actor;
-        await VerifyExistingBackupAsync(path, password);
+        await VerifyExistingBackupAsyncCore(path, password);
         if (session.Current != actor) throw new UnauthorizedAccessException("Session changed.");
         await using var live = factory.CreateConnection(); await live.OpenAsync();
         await using (var tx = await live.BeginTransactionAsync(IsolationLevel.Serializable))
@@ -291,6 +320,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
     // Never drop a test, recovered, renamed, or system database.
     public async Task<string> FactoryResetAsync(string password, string confirmation)
     {
+        await using var maintenance = await AcquireMaintenanceAsync();
         if (!string.Equals(confirmation, "RESET", StringComparison.Ordinal))
             throw new InvalidOperationException("Type RESET to confirm factory reset.");
         if (hasher is null || string.IsNullOrEmpty(password) || System.Text.Encoding.UTF8.GetByteCount(password) > 72)
@@ -350,7 +380,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
         }
         catch (Exception ex) when (exclusive)
         {
-            throw new InvalidOperationException("Factory reset was not confirmed. Do not retry blindly. Check SQL Server before continuing. Recovery backup location (if created): " + path, ex);
+            throw new RecoveryRequiredException("Factory reset was not confirmed. Do not retry blindly. Check SQL Server before continuing. Recovery backup location (if created): " + path, ex);
         }
         finally
         {
@@ -369,7 +399,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
                 }
                 catch (Exception ex)
                 {
-                    throw new InvalidOperationException("Reset failed and normal database access could not be confirmed. Contact your SQL Server administrator. Recovery backup location (if created): " + path, ex);
+                    throw new RecoveryRequiredException("Reset failed and normal database access could not be confirmed. Contact your SQL Server administrator. Recovery backup location (if created): " + path, ex);
                 }
             }
         }
@@ -397,6 +427,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
     // No migration is needed: a missing enable setting defaults to on; explicit opt-outs persist.
     public async Task<string> SetAutomaticBackupAsync(bool enabled, string password)
     {
+        await using var maintenance = await AcquireMaintenanceAsync();
         var actor = Actor;
         await using var db = factory.CreateConnection(); await db.OpenAsync();
         await ConfirmMaintenanceOwnerAsync(db, actor, password);
@@ -439,14 +470,14 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
         var actor = Actor;
         await using var template = factory.CreateConnection();
         var options = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(template.ConnectionString) { Pooling = false };
+        await using var maintenance = await DatabaseMaintenanceLock.TryAcquireAsync(options.ConnectionString);
+        if (maintenance is null) return null;
         await using var db = new Microsoft.Data.SqlClient.SqlConnection(options.ConnectionString); await db.OpenAsync();
         await using (var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable))
         {
             await AuthorizeAsync(db, tx, actor, true); await tx.CommitAsync();
         }
         RequireCanonical(db);
-        int locked = await db.ExecuteScalarAsync<int>("DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource=N'LiteraHub.AutomaticBackup',@LockMode=N'Exclusive',@LockOwner=N'Session',@LockTimeout=0; SELECT @r;");
-        if (locked < 0) return null;
         await using (var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable))
         {
             await AuthorizeAsync(db, tx, actor, true);
@@ -458,16 +489,36 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
             await tx.CommitAsync(); if (!due) return null;
         }
         if (session.Current != actor) return null;
-        string path = await BackupOnConnectionAsync(db, "Automatic");
-        await using (var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable))
+        await RecordAutomaticAttemptAsync(db, actor, "Pending", null);
+        try
         {
-            await AuthorizeAsync(db, tx, actor, true);
-            string now = await db.ExecuteScalarAsync<string>("SELECT CONVERT(nvarchar(33),SYSUTCDATETIME(),126);", transaction: tx) ?? throw new InvalidOperationException("Server clock unavailable.");
-            await WriteMaintenanceSettingAsync(db, tx, "AutomaticBackupLastUtc", now);
-            await AuditWriter.WriteAsync(db, tx, actor, new AuditEvent(AuditModule.LibraryConfiguration, AuditAction.AutomaticBackupVerified, null));
-            await tx.CommitAsync();
+            string path = await BackupOnConnectionAsync(db, "Automatic");
+            await RecordAutomaticAttemptAsync(db, actor, "Verified", AuditAction.AutomaticBackupVerified);
+            return path;
         }
-        return path;
+        catch
+        {
+            // The database can itself be unavailable. Preserve the original error for the caller.
+            try { await RecordAutomaticAttemptAsync(db, actor, "Failed", AuditAction.AutomaticBackupFailed); }
+            catch (Exception logError) { System.Diagnostics.Debug.WriteLine(logError.GetType().Name); }
+            throw;
+        }
+    }
+
+    private async Task RecordAutomaticAttemptAsync(DbConnection db, UserSession actor, string result, AuditAction? action)
+    {
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable);
+        await AuthorizeAsync(db, tx, actor, true);
+        string now = await db.ExecuteScalarAsync<string>("SELECT CONVERT(nvarchar(33),SYSUTCDATETIME(),126);", transaction: tx)
+            ?? throw new InvalidOperationException("Server clock unavailable.");
+        await WriteMaintenanceSettingAsync(db, tx, "AutomaticBackupAttemptUtc", now);
+        await WriteMaintenanceSettingAsync(db, tx, "AutomaticBackupAttemptResult", result);
+        if (result == "Verified") await WriteMaintenanceSettingAsync(db, tx, "AutomaticBackupLastUtc", now);
+        if (action.HasValue)
+            await AuditWriter.WriteAsync(db, tx, actor, new AuditEvent(AuditModule.LibraryConfiguration, action.Value, null,
+                result == "Failed" ? AuditOutcome.Failed : AuditOutcome.Success));
+        if (session.Current != actor) throw new UnauthorizedAccessException("Session changed.");
+        await tx.CommitAsync();
     }
 
     public sealed class RecoveryRequiredException(string message, Exception inner) : InvalidOperationException(message, inner) { }
@@ -480,6 +531,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
 
     public async Task<string> RestoreDatabaseAsync(string path, string password, string confirmation)
     {
+        await using var maintenance = await AcquireMaintenanceAsync();
         if (!string.Equals(confirmation, "RESTORE", StringComparison.Ordinal)) throw new InvalidOperationException("Type RESTORE to confirm.");
         var actor = Actor;
         // Authenticate before preflight; reject noncanonical targets even for valid owners.
@@ -487,7 +539,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
         {
             await check.OpenAsync(); await ConfirmMaintenanceOwnerAsync(check, actor, password); RequireCanonical(check);
         }
-        await TestRestoreAsync(path, password);
+        await TestRestoreAsyncCore(path, password);
         if (session.Current != actor) throw new UnauthorizedAccessException("Session changed.");
         await using var template = factory.CreateConnection();
         var options = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(template.ConnectionString);
@@ -540,6 +592,7 @@ public sealed class LibraryConfigurationRepository(IDbConnectionFactory factory,
                 await db.ExecuteAsync("UPDATE dbo.Users SET SessionVersion=@epoch;", new { epoch }, tx);
                 // Restored configuration may be old. Require the owner to explicitly enable automatic backup again.
                 await WriteMaintenanceSettingAsync(db, tx, "AutomaticBackupEnabled", "0");
+                await db.ExecuteAsync("DELETE dbo.Settings WHERE SettingKey IN (N'AutomaticBackupAttemptUtc',N'AutomaticBackupAttemptResult',N'AutomaticBackupLastUtc');", transaction: tx);
                 await AuditWriter.WriteAsync(db, tx, actor, new AuditEvent(AuditModule.LibraryConfiguration, AuditAction.DatabaseRestoreCompleted, null));
                 await tx.CommitAsync();
             }

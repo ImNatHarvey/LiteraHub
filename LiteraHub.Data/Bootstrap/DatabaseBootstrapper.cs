@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Dapper;
 using LiteraHub.Core.Interfaces;
@@ -22,39 +22,22 @@ public static class DatabaseBootstrapper
 
     public static async Task<BootstrapResult> RunAsync(DatabaseOptions options, IPasswordHasher hasher, Func<string, string, bool> confirmInitialCredential)
     {
-        if (!Regex.IsMatch(options.Name, "^[A-Za-z0-9_]+$"))
+        if (!Regex.IsMatch(options.Name, "^[A-Za-z0-9_]{1,128}$") ||
+            new[] { "master", "model", "msdb", "tempdb" }.Contains(options.Name, StringComparer.OrdinalIgnoreCase))
             throw new DatabaseBootstrapException(
-                "Database name in appsettings.json may only contain letters, digits and underscores.");
+                "Choose a non-system database name of 1–128 letters, digits or underscores.");
 
-        var candidates = new List<string> { options.Server };
-        if (!string.IsNullOrWhiteSpace(options.FallbackServer) && options.FallbackServer != options.Server)
-            candidates.Add(options.FallbackServer);
-
-        // 1) Find a server we can reach (connect to master).
-        string? server = null;
-        var errors = new List<string>();
-        foreach (var candidate in candidates)
-        {
-            try
-            {
-                await using var master = new SqlConnection(BuildConnectionString(candidate, "master"));
-                await master.OpenAsync();
-                server = candidate;
-                break;
-            }
-            catch (SqlException ex)
-            {
-                errors.Add($"{candidate}: {ex.Message}");
-            }
-        }
-
-        if (server is null)
-            throw new DatabaseBootstrapException(
-                "Could not connect to SQL Server. Check that SQL Server is running and fix the server name in appsettings.json." +
-                Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, errors));
+        // Never silently select a second SQL Server instance: a database with the same
+        // name on another instance is not the same library.
+        string server = options.Server;
+        if (string.IsNullOrWhiteSpace(server))
+            throw new DatabaseBootstrapException("Configure the SQL Server in appsettings.json.");
+        string connectionString = BuildConnectionString(server, options.Name);
 
         try
         {
+            // Serialize initialization and maintenance even while the target database does not exist.
+            await using var gate = await DatabaseMaintenanceLock.AcquireAsync(connectionString, 30000);
             // 2) Create the database if missing.
             await using (var master = new SqlConnection(BuildConnectionString(server, "master")))
             {
@@ -64,7 +47,6 @@ public static class DatabaseBootstrapper
             }
 
             // 3) Migrate, seed admin, summarize.
-            var connectionString = BuildConnectionString(server, options.Name);
             var applied = await ApplyMigrationsAsync(connectionString);
             await SeedAdminAsync(connectionString, hasher, confirmInitialCredential);
             var summary = await GetSummaryAsync(connectionString);
@@ -77,7 +59,11 @@ public static class DatabaseBootstrapper
         }
         catch (SqlException ex)
         {
-            throw new DatabaseBootstrapException($"Database setup failed on {server}: {ex.Message}", ex);
+            throw new DatabaseBootstrapException($"Database setup failed on {server}. Check the configured SQL Server; no fallback server was used. {ex.Message}", ex);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new DatabaseBootstrapException($"Database setup could not continue on {server}: {ex.Message}", ex);
         }
     }
 

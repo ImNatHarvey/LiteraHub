@@ -39,8 +39,6 @@ internal static class Program
             {
                 Server =
                     config["Database:Server"] ?? ".\\SQLEXPRESS",
-                FallbackServer =
-                    config["Database:FallbackServer"],
                 Name =
                     config["Database:Name"] ?? "LiteraHub"
             };
@@ -116,6 +114,7 @@ internal static class Program
         RunSessions(
             new RecoveryService(new RecoveryRepository(connectionFactory), hasher),
             auth,
+            users,
             permissions,
             session,
             categories,
@@ -147,6 +146,7 @@ internal static class Program
     private static void RunSessions(
         IRecoveryService recovery,
         IAuthService auth,
+        UserRepository users,
         IPermissionService permissions,
         ISessionContext session,
         ICategoryService categories,
@@ -201,12 +201,42 @@ internal static class Program
             // Owner-authorized, application-based schedule. It runs only during an active owner session.
             using var automaticBackupTimer = new System.Windows.Forms.Timer { Interval = 300000 };
             bool automaticBackupRunning = false;
+            bool backupFailureShown = false;
+            using var staffSessionTimer = new System.Windows.Forms.Timer { Interval = 3000 };
+            bool checkingStaff = false;
+            staffSessionTimer.Tick += async (_, _) =>
+            {
+                if (checkingStaff || automaticBackupRunning || !shell.CanValidateSession || session.Current is not { } actor) return;
+                checkingStaff = true;
+                try
+                {
+                    bool valid;
+                    try { valid = await users.IsCurrentStaffSessionAsync(actor); }
+                    catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); valid = false; }
+                    if (!valid && !automaticBackupRunning && ReferenceEquals(session.Current, actor) && shell.CanValidateSession)
+                        shell.EndInvalidSession();
+                }
+                finally { checkingStaff = false; }
+            };
+            shell.Shown += (_, _) => staffSessionTimer.Start();
+            shell.FormClosed += (_, _) => staffSessionTimer.Stop();
             async Task CheckAutomaticBackupAsync()
             {
-                if (automaticBackupRunning || shell.IsDisposed || Form.ActiveForm != shell || session.Current != login.Session) return;
+                if (automaticBackupRunning || checkingStaff || !shell.CanValidateSession || session.Current is not { } actor || actor.UserId != login.Session.UserId) return;
                 automaticBackupRunning = true;
-                try { await configuration.RunAutomaticBackupIfDueAsync(); }
-                catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+                try
+                {
+                    if (await configuration.RunAutomaticBackupIfDueAsync() is not null) backupFailureShown = false;
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine(ex.GetType().Name);
+                    if (!backupFailureShown && !shell.IsDisposed && ReferenceEquals(session.Current, actor) && shell.CanValidateSession)
+                    {
+                        backupFailureShown = true;
+                        ThemedMessageDialog.ShowAlert(shell, "Automatic Backup Failed", "The scheduled backup could not be confirmed. Check Database Management, SQL Server backup permissions and available disk space. A backup file may already exist.", true);
+                    }
+                }
                 finally { automaticBackupRunning = false; }
             }
             if (permissions.Can(RolePermission.LibraryConfigurationEdit))

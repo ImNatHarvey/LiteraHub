@@ -26,32 +26,22 @@ public sealed class StudentRepository : IStudentRepository
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
     }
 
-    public async Task<IReadOnlyList<Student>> GetAllAsync(bool includeInactive = false)
-    {
-        await using var conn = _factory.CreateConnection();
-        await conn.OpenAsync();
-        var sql = SelectSql + (includeInactive
-            ? " ORDER BY LastName, FirstName, StudentId;"
-            : " WHERE IsActive = 1 ORDER BY LastName, FirstName, StudentId;");
-        var rows = await conn.QueryAsync<Student>(sql);
-        return rows.AsList();
-    }
+    public Task<IReadOnlyList<Student>> GetAllAsync(bool includeInactive = false) =>
+        StaffReadScope.ReadAsync<IReadOnlyList<Student>>(_factory, _session, RolePermission.StudentsView, async (conn, tx) =>
+        {
+            var sql = SelectSql + (includeInactive
+                ? " ORDER BY LastName, FirstName, StudentId;"
+                : " WHERE IsActive = 1 ORDER BY LastName, FirstName, StudentId;");
+            return (await conn.QueryAsync<Student>(sql, transaction: tx)).AsList();
+        });
 
-    public async Task<Student?> GetByIdAsync(int studentId)
-    {
-        await using var conn = _factory.CreateConnection();
-        await conn.OpenAsync();
-        return await conn.QuerySingleOrDefaultAsync<Student>(
-            SelectSql + " WHERE StudentId = @StudentId;", new { StudentId = studentId });
-    }
+    public Task<Student?> GetByIdAsync(int studentId) =>
+        StaffReadScope.ReadAsync<Student?>(_factory, _session, RolePermission.StudentsView,
+            (conn, tx) => conn.QuerySingleOrDefaultAsync<Student>(SelectSql + " WHERE StudentId = @StudentId;", new { StudentId = studentId }, tx));
 
-    public async Task<Student?> GetByStudentNoAsync(string studentNo)
-    {
-        await using var conn = _factory.CreateConnection();
-        await conn.OpenAsync();
-        return await conn.QuerySingleOrDefaultAsync<Student>(
-            SelectSql + " WHERE StudentNo = @StudentNo;", new { StudentNo = studentNo });
-    }
+    public Task<Student?> GetByStudentNoAsync(string studentNo) =>
+        StaffReadScope.ReadAsync<Student?>(_factory, _session, RolePermission.StudentsView,
+            (conn, tx) => conn.QuerySingleOrDefaultAsync<Student>(SelectSql + " WHERE StudentNo = @StudentNo;", new { StudentNo = studentNo }, tx));
 
     public async Task<int> CreateAsync(StudentInput input)
     {

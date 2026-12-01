@@ -1,4 +1,4 @@
-﻿using FontAwesome.Sharp;
+using FontAwesome.Sharp;
 using LiteraHub.Data.Repositories;
 using LiteraHub.WinForms.Controls;
 using LiteraHub.WinForms.Forms;
@@ -153,16 +153,28 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
             string schema = state.SchemaVersion == state.ExpectedSchemaVersion ? "Up to date" : "Version mismatch";
             _databaseState.Text = $"Connected: {state.DatabaseName} · Schema V{state.SchemaVersion} / V{state.ExpectedSchemaVersion} · {schema}";
             _recoveryState.Text = state.LastRestore is DateTime restored
-                ? $"Last recorded full restore: {restored:MMM dd, yyyy HH:mm} · Backup: {state.RestoredBackupDate?.ToString("MMM dd, yyyy HH:mm") ?? "Unknown"}"
-                : "Last full restore: no record in SQL Server history.";
-            string backup = state.LastBackup is DateTime last ? last.ToString("MMM dd, yyyy HH:mm") : "No backup recorded";
+                ? $"Last full restore (name history): {restored:MMM dd, yyyy HH:mm} · Backup: {state.RestoredBackupDate?.ToString("MMM dd, yyyy HH:mm") ?? "Unknown"}"
+                : "Last full restore: no record in SQL Server name history.";
+            string backup = state.LastBackup is DateTime last ? last.ToString("MMM dd, yyyy HH:mm") : "No backup for current database identity";
             string freshness = state.LastBackup is DateTime date && date <= state.ServerNow && state.ServerNow - date < TimeSpan.FromHours(24) ? "Recent (<24h)" : "Backup recommended";
             if (state.LastBackup is DateTime future && future > state.ServerNow) freshness = "Check server clock";
             _autoEnabled = state.AutomaticBackupEnabled; _stateKnown = true;
             _autoBackup.Text = _autoEnabled ? "Disable Auto Backup" : "Enable Auto Backup";
-            _backupState.Text = $"Last backup: {backup} · {freshness} · Auto: {(_autoEnabled ? "On (owner session)" : "Off")}";
-            _tips.SetToolTip(_autoBackup, state.LastAutomaticBackupUtc is DateTime auto ? $"Last verified automatic backup (UTC): {auto:MMM dd, yyyy HH:mm}" : "No verified automatic backup recorded.");
-            foreach (var label in new[] { _databaseState, _recoveryState, _backupState }) _tips.SetToolTip(label, label.Text);
+            _backupState.Text = $"Last recorded backup: {backup} · {freshness} · Auto: {(_autoEnabled ? "On (owner session)" : "Off")}";
+            string attempt = state.AutomaticAttemptResult switch
+            {
+                "Failed" => "Failed — check backup permissions and storage",
+                "Pending" => "Pending or interrupted — check status",
+                "Verified" => "Verified",
+                _ => "Not recorded"
+            };
+            if (state.AutomaticAttemptResult is "Failed" or "Pending")
+                _backupState.Text = $"Auto backup: {(_autoEnabled ? "On" : "Off")} · Last attempt: {attempt} · Last recorded backup: {backup}";
+            string details = $"Last automatic attempt (UTC): {state.LastAutomaticAttemptUtc?.ToString("MMM dd, yyyy HH:mm") ?? "Not recorded"} · {attempt}\nLast verified automatic backup (UTC): {state.LastAutomaticBackupUtc?.ToString("MMM dd, yyyy HH:mm") ?? "Not recorded"}";
+            _tips.SetToolTip(_autoBackup, details);
+            _tips.SetToolTip(_databaseState, _databaseState.Text + $"\nSQL Server: {state.ServerName} · Database creation (server time): {state.DatabaseCreated:MMM dd, yyyy HH:mm}");
+            _tips.SetToolTip(_recoveryState, _recoveryState.Text + "\nHistory by database name may include older incarnations.");
+            _tips.SetToolTip(_backupState, _backupState.Text + "\n" + details);
         }
         catch (Exception ex)
         {
@@ -302,7 +314,14 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
             using var dialog = new DatabaseAuthorizationDialog("Confirm Factory Reset",
                 "This deletes the LiteraHub database, including the System Owner account and all library records. Close all other LiteraHub instances and SSMS connections first. A verified SQL backup is required. Reopen LiteraHub for first-time setup.",
                 "Factory Reset", password => _repository.FactoryResetAsync(password, "RESET"), "RESET");
-            if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+            var result = dialog.ShowDialog(FindForm());
+            if (result == DialogResult.Abort)
+            {
+                completed = true;
+                ThemedMessageDialog.ShowAlert(FindForm(), "Recovery Required", dialog.Result, true);
+                return;
+            }
+            if (result != DialogResult.OK) return;
             completed = true;
             ThemedMessageDialog.ShowAlert(FindForm(), "Factory Reset Completed", "LiteraHub was removed. Reopen the application to initialize the same database and set up a new System Owner. Keep this recovery backup safe:\n" + dialog.Result);
         }

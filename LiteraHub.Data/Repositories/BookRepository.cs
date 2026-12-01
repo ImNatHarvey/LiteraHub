@@ -1,4 +1,4 @@
-﻿
+
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -60,119 +60,107 @@ public sealed class BookRepository : IBookRepository
             throw new ArgumentNullException(nameof(factory));
     }
 
-    public async Task<IReadOnlyList<Book>> GetAllAsync(
-        bool includeInactive = false)
-    {
-        await using var conn = _factory.CreateConnection();
-        await conn.OpenAsync();
-
-        string sql = SelectBooks +
-            (includeInactive
-                ? " ORDER BY b.Title, b.BookId;"
-                : " WHERE b.IsActive = 1 " +
-                  "ORDER BY b.Title, b.BookId;");
-
-        var books = (await conn.QueryAsync<Book>(sql)).ToList();
-
-        if (books.Count > 0)
+    public Task<IReadOnlyList<Book>> GetAllAsync(
+        bool includeInactive = false) =>
+        StaffReadScope.ReadAsync<IReadOnlyList<Book>>(_factory, _session, RolePermission.BooksView, async (conn, tx) =>
         {
-            var ids = books.Select(b => b.BookId).ToArray();
+            string sql = SelectBooks +
+                (includeInactive
+                    ? " ORDER BY b.Title, b.BookId;"
+                    : " WHERE b.IsActive = 1 " +
+                      "ORDER BY b.Title, b.BookId;");
 
-            var links = await conn.QueryAsync<AuthorLink>(
-                """
-                SELECT BookId, AuthorId
-                FROM dbo.BookAuthors
-                WHERE BookId IN @Ids;
-                """,
-                new { Ids = ids });
+            var books = (await conn.QueryAsync<Book>(sql, transaction: tx)).ToList();
 
-            var groups = links
-                .GroupBy(x => x.BookId)
-                .ToDictionary(
-                    x => x.Key,
-                    x => x.Select(y => y.AuthorId).ToList());
-
-            foreach (var book in books)
+            if (books.Count > 0)
             {
-                if (groups.TryGetValue(book.BookId, out var authors))
-                    book.AuthorIds = authors;
+                var ids = books.Select(b => b.BookId).ToArray();
+
+                var links = new List<AuthorLink>();
+                foreach (var batch in ids.Chunk(1000))
+                    links.AddRange(await conn.QueryAsync<AuthorLink>(
+                        "SELECT BookId, AuthorId FROM dbo.BookAuthors WHERE BookId IN @Ids;",
+                        new { Ids = batch }, tx));
+
+                var groups = links
+                    .GroupBy(x => x.BookId)
+                    .ToDictionary(
+                        x => x.Key,
+                        x => x.Select(y => y.AuthorId).ToList());
+
+                foreach (var book in books)
+                {
+                    if (groups.TryGetValue(book.BookId, out var authors))
+                        book.AuthorIds = authors;
+                }
             }
-        }
 
-        await PopulateCategoriesAsync(conn, books);
-        return books;
-    }
+            await PopulateCategoriesAsync(conn, books, tx);
+            return books;
+        });
 
-    public async Task<Book?> GetByIdAsync(int bookId)
-    {
-        await using var conn = _factory.CreateConnection();
-        await conn.OpenAsync();
+    public Task<Book?> GetByIdAsync(int bookId) =>
+        StaffReadScope.ReadAsync<Book?>(_factory, _session, RolePermission.BooksView, async (conn, tx) =>
+        {
+            var book = await conn.QuerySingleOrDefaultAsync<Book>(
+                SelectBooks + " WHERE b.BookId = @BookId;",
+                new { BookId = bookId }, tx);
 
-        var book = await conn.QuerySingleOrDefaultAsync<Book>(
-            SelectBooks + " WHERE b.BookId = @BookId;",
-            new { BookId = bookId });
+            if (book is null)
+                return null;
 
-        if (book is null)
-            return null;
+            var ids = await conn.QueryAsync<int>(
+                """
+                SELECT AuthorId
+                FROM dbo.BookAuthors
+                WHERE BookId = @BookId
+                ORDER BY AuthorId;
+                """,
+                new { BookId = bookId }, tx);
 
-        var ids = await conn.QueryAsync<int>(
-            """
-            SELECT AuthorId
-            FROM dbo.BookAuthors
-            WHERE BookId = @BookId
-            ORDER BY AuthorId;
-            """,
-            new { BookId = bookId });
+            book.AuthorIds = ids.ToList();
+            await PopulateCategoriesAsync(conn, new[] { book }, tx);
+            return book;
+        });
 
-        book.AuthorIds = ids.ToList();
-        await PopulateCategoriesAsync(conn, new[] { book });
-        return book;
-    }
+    public Task<Book?> GetByIsbnAsync(string isbn) =>
+        StaffReadScope.ReadAsync<Book?>(_factory, _session, RolePermission.BooksView, async (conn, tx) =>
+        {
+            var book = await conn.QuerySingleOrDefaultAsync<Book>(
+                SelectBooks + " WHERE b.Isbn = @Isbn;",
+                new { Isbn = isbn }, tx);
+            if (book is not null)
+                await PopulateCategoriesAsync(conn, new[] { book }, tx);
+            return book;
+        });
 
-    public async Task<Book?> GetByIsbnAsync(string isbn)
-    {
-        await using var conn = _factory.CreateConnection();
-        await conn.OpenAsync();
+    public Task<IReadOnlyList<BookLookupOption>> GetAuthorsAsync() =>
+        StaffReadScope.ReadAsync<IReadOnlyList<BookLookupOption>>(_factory, _session, RolePermission.BooksView, async (conn, tx) =>
+        {
+            var rows = await conn.QueryAsync<BookLookupOption>(
+                """
+                SELECT AuthorId AS Id,
+                       CONCAT(FirstName, ' ', LastName) AS Name,
+                       IsActive
+                FROM dbo.Authors
+                ORDER BY LastName, FirstName, AuthorId;
+                """, transaction: tx);
 
-        var book = await conn.QuerySingleOrDefaultAsync<Book>(
-            SelectBooks + " WHERE b.Isbn = @Isbn;",
-            new { Isbn = isbn });
-        if (book is not null)
-            await PopulateCategoriesAsync(conn, new[] { book });
-        return book;
-    }
+            return rows.AsList();
+        });
 
-    public async Task<IReadOnlyList<BookLookupOption>> GetAuthorsAsync()
-    {
-        await using var conn = _factory.CreateConnection();
-        await conn.OpenAsync();
+    public Task<IReadOnlyList<BookLookupOption>> GetStatusesAsync() =>
+        StaffReadScope.ReadAsync<IReadOnlyList<BookLookupOption>>(_factory, _session, RolePermission.BooksView, async (conn, tx) =>
+        {
+            var rows = await conn.QueryAsync<BookLookupOption>(
+                """
+                SELECT StatusId AS Id, Name, IsActive, IsBorrowable
+                FROM dbo.BookStatuses
+                ORDER BY Name;
+                """, transaction: tx);
 
-        var rows = await conn.QueryAsync<BookLookupOption>(
-            """
-            SELECT AuthorId AS Id,
-                   CONCAT(FirstName, ' ', LastName) AS Name,
-                   IsActive
-            FROM dbo.Authors
-            ORDER BY LastName, FirstName, AuthorId;
-            """);
-
-        return rows.AsList();
-    }
-
-    public async Task<IReadOnlyList<BookLookupOption>> GetStatusesAsync()
-    {
-        await using var conn = _factory.CreateConnection();
-        await conn.OpenAsync();
-
-        var rows = await conn.QueryAsync<BookLookupOption>(
-            """
-            SELECT StatusId AS Id, Name, IsActive, IsBorrowable
-            FROM dbo.BookStatuses
-            ORDER BY Name;
-            """);
-
-        return rows.AsList();
-    }
+            return rows.AsList();
+        });
 
     public async Task<int> CreateAsync(BookInput input)
     {
@@ -587,19 +575,21 @@ public sealed class BookRepository : IBookRepository
 
     private static async Task PopulateCategoriesAsync(
         System.Data.Common.DbConnection conn,
-        IReadOnlyCollection<Book> books)
+        IReadOnlyCollection<Book> books, System.Data.Common.DbTransaction tx)
     {
         if (books.Count == 0) return;
 
         var ids = books.Select(b => b.BookId).ToArray();
-        var links = (await conn.QueryAsync<BookCategoryLink>(
-            """
-            SELECT bc.BookId, bc.CategoryId, c.Name
-            FROM dbo.BookCategories bc
-            INNER JOIN dbo.Categories c ON c.CategoryId = bc.CategoryId
-            WHERE bc.BookId IN @Ids
-            ORDER BY c.Name, bc.CategoryId;
-            """, new { Ids = ids })).ToArray();
+        var links = new List<BookCategoryLink>();
+        foreach (var batch in ids.Chunk(1000))
+            links.AddRange(await conn.QueryAsync<BookCategoryLink>(
+                """
+                SELECT bc.BookId, bc.CategoryId, c.Name
+                FROM dbo.BookCategories bc
+                INNER JOIN dbo.Categories c ON c.CategoryId = bc.CategoryId
+                WHERE bc.BookId IN @Ids
+                ORDER BY c.Name, bc.CategoryId;
+                """, new { Ids = batch }, tx));
 
         var groups = links.GroupBy(x => x.BookId)
             .ToDictionary(x => x.Key, x => x.ToArray());

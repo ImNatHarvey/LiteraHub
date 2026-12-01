@@ -25,7 +25,15 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
         string database = "LiteraHub_F75_Policy_" + Guid.NewGuid().ToString("N");
         output.WriteLine(database);
         var hasher = new BcryptPasswordHasher();
-        var boot = await DatabaseBootstrapper.RunAsync(new DatabaseOptions { Server = Environment.GetEnvironmentVariable("LITERAHUB_TEST_SQL_SERVER")!, Name = database }, hasher, (_, _) => true);
+        var options = new DatabaseOptions { Server = Environment.GetEnvironmentVariable("LITERAHUB_TEST_SQL_SERVER")!, Name = database };
+        int credentialPrompts = 0;
+        bool Confirm(string username, string password) { Interlocked.Increment(ref credentialPrompts); return true; }
+        // Two independent callers target the same fresh fixture. Only one may initialize it.
+        var boots = await Task.WhenAll(DatabaseBootstrapper.RunAsync(options, hasher, Confirm),
+            DatabaseBootstrapper.RunAsync(options, hasher, Confirm));
+        var boot = boots.Single(x => x.AppliedVersions.Count > 0);
+        Assert.Equal(1, credentialPrompts);
+        Assert.Single(boots, x => x.AppliedVersions.Count == 0);
         bool passed = false;
         try
         {
@@ -37,6 +45,16 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
             long version = await db.QuerySingleAsync<long>("SELECT SessionVersion FROM dbo.Users WHERE UserId=@owner", new { owner });
             var session = new SessionContext(); var actor = new UserSession(owner, "admin", "Admin", null) { SessionVersion = version }; session.SignIn(actor);
             var repo = new LibraryConfigurationRepository(factory, session, hasher);
+            // A lock held on master must block another client's manual maintenance.
+            await using (var gate = new SqlConnection(new SqlConnectionStringBuilder(boot.ConnectionString) { InitialCatalog = "master", Pooling = false }.ConnectionString))
+            {
+                await gate.OpenAsync();
+                string resource = "LiteraHub.Maintenance:" + database.ToUpperInvariant();
+                int acquired = await gate.ExecuteScalarAsync<int>("DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource=@resource,@LockMode=N'Exclusive',@LockOwner=N'Session',@LockTimeout=0,@DbPrincipal=N'public'; SELECT @r;", new { resource });
+                Assert.True(acquired >= 0);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => repo.CreateVerifiedBackupAsync("NotTheOwnerPassword123!"));
+            }
+            // Closing the dedicated SQL connection releases its lock; normal authorization follows.
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.CreateVerifiedBackupAsync("NotTheOwnerPassword123!"));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.VerifyExistingBackupAsync("not-a-backup", "NotTheOwnerPassword123!"));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.TestRestoreAsync("not-a-backup", "NotTheOwnerPassword123!"));
@@ -63,6 +81,9 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
             await db.ExecuteAsync("DELETE dbo.Settings WHERE SettingKey=N'AutomaticBackupEnabled';");
             Assert.True((await repo.GetDatabaseStateAsync()).AutomaticBackupEnabled);
             Assert.Null(state.LastAutomaticBackupUtc);
+            Assert.Null(state.LastAutomaticAttemptUtc);
+            Assert.Null(state.AutomaticAttemptResult);
+            Assert.False(string.IsNullOrWhiteSpace(state.ServerName));
             Assert.Null(state.LastRestore);
             Assert.Null(state.LastBackup);
             var initial = await repo.GetAsync(); Assert.Equal(13, initial.Count); Assert.Equal("1", initial["BlockOverdueBorrowing"]);

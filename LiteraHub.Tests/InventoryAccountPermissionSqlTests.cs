@@ -140,6 +140,9 @@ public sealed class InventoryAccountPermissionSqlTests(ITestOutputHelper output)
                 await Grant(RolePermission.StudentsDelete);
                 Assert.True(await students.UpdateAsync(studentId, studentInput with { FirstName = "Allowed" }));
                 await Revoke(RolePermission.StudentsView);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.GetAllAsync());
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.GetByIdAsync(studentId));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.GetByStudentNoAsync(studentInput.StudentNo));
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(() => students.DeleteAsync(studentId));
                 await Grant(RolePermission.StudentsView);
                 // Catalog mutations also require live grants, independently of the UI.
@@ -172,6 +175,11 @@ public sealed class InventoryAccountPermissionSqlTests(ITestOutputHelper output)
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.UpdateAsync(bookId, bookInput));
                 await Grant(RolePermission.BooksEdit);
                 await Revoke(RolePermission.BooksView);
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.GetAllAsync());
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.GetByIdAsync(bookId));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.GetByIsbnAsync(bookInput.Isbn));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.GetAuthorsAsync());
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.GetStatusesAsync());
                 await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.CreateAsync(bookInput));
                 await Grant(RolePermission.BooksView);
                 // Revoke the real session while keeping the account and role active.
@@ -179,7 +187,11 @@ public sealed class InventoryAccountPermissionSqlTests(ITestOutputHelper output)
                 await Grant(RolePermission.RolesAdd);
                 Assert.True(permissions.Can(RolePermission.RolesAdd));
                 Assert.True(permissions.Can(RolePermission.BooksView));
+                var staffUsers = new UserRepository(factory);
+                Assert.True(await staffUsers.IsCurrentStaffSessionAsync(session.Current!));
                 await db.ExecuteAsync("UPDATE dbo.Users SET SessionVersion=SessionVersion+1 WHERE UserId=@user;", new { user });
+                Assert.False(await staffUsers.IsCurrentStaffSessionAsync(session.Current!));
+                await Assert.ThrowsAsync<RolePermissionDeniedException>(() => catalog.GetByIdAsync(bookId));
                 Assert.Empty(permissions.GrantedPermissions());
                 Assert.Empty(permissions.GrantedRolePermissions());
                 Assert.False(permissions.Can(RolePermission.BooksView));

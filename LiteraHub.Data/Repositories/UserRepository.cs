@@ -1,4 +1,4 @@
-﻿using System.Data;
+using System.Data;
 using LiteraHub.Core.Security;
 using Dapper;
 using LiteraHub.Core.Interfaces;
@@ -39,6 +39,18 @@ public sealed class UserRepository : IUserRepository
         return await conn.QuerySingleOrDefaultAsync<UserAccount>(
             SelectSql + " WHERE u.UserId = @UserId",
             new { UserId = userId });
+    }
+
+    public async Task<bool> IsCurrentStaffSessionAsync(UserSession actor)
+    {
+        if (actor.StudentId.HasValue || StudentAccountPolicy.IsStudentRole(actor.RoleName)) return false;
+        await using var conn = _factory.CreateConnection();
+        await conn.OpenAsync();
+        int count = await conn.ExecuteScalarAsync<int>($$"""
+            SELECT COUNT(*) FROM dbo.Users u JOIN dbo.Roles r ON r.RoleId=u.RoleId
+            WHERE {{AccountEligibility.Sql}} AND {{AccountEligibility.OwnSession}} AND u.StudentId IS NULL;
+            """, new { userId = actor.UserId, sessionRole = actor.RoleName, sessionStudentId = actor.StudentId, sessionVersion = actor.SessionVersion }, commandTimeout: 5);
+        return count == 1;
     }
 
     private sealed class AttemptRow
