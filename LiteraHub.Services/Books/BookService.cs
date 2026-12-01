@@ -103,7 +103,7 @@ public sealed class BookService : IBookService
         if (bookId <= 0)
             return ServiceResult.Fail("Invalid book ID.");
 
-        var validation = Validate(input);
+        var validation = Validate(input, validateInventory: false);
 
         if (!validation.Success)
             return validation;
@@ -144,7 +144,7 @@ public sealed class BookService : IBookService
         {
             return ServiceResult.Fail(
                 "The book could not be updated. " +
-                "Check its ISBN, references, and copy counts.");
+                "Check its ISBN and catalog references.");
         }
     }
 
@@ -211,7 +211,7 @@ public sealed class BookService : IBookService
         }
     }
 
-    private static ServiceResult Validate(BookInput? input)
+    private static ServiceResult Validate(BookInput? input, bool validateInventory = true)
     {
         if (input is null)
             return ServiceResult.Fail("Book data is required.");
@@ -239,16 +239,16 @@ public sealed class BookService : IBookService
                 "Select at least one valid category, including a primary category.");
         }
 
-        if (input.StatusId <= 0)
+        if (validateInventory && input.StatusId <= 0)
             return ServiceResult.Fail(
                 "Select a book status.");
 
-        if (input.TotalCopies < 0)
+        if (validateInventory && input.TotalCopies < 0)
             return ServiceResult.Fail(
                 "Total copies cannot be negative.");
 
-        if (input.AvailableCopies < 0 ||
-            input.AvailableCopies > input.TotalCopies)
+        if (validateInventory && (input.AvailableCopies < 0 ||
+            input.AvailableCopies > input.TotalCopies))
         {
             return ServiceResult.Fail(
                 "Available copies must be between zero " +

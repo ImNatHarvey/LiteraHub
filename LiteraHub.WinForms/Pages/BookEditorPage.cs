@@ -161,6 +161,7 @@ public sealed class BookEditorPage : ThemedUserControl
     private readonly Label _conditionLabel;
     private readonly Label _totalLabel;
     private readonly Label _availableLabel;
+    private readonly Label _verifiedLabel;
 
     private ICategoryService? _categoryService;
     private IBookMetadataService? _metadataService;
@@ -242,6 +243,12 @@ public sealed class BookEditorPage : ThemedUserControl
     {
         if (_bookService is null || _statusesLoaded)
             return;
+        if (_existing is not null)
+        {
+            _statusesLoaded = true;
+            _save.Enabled = !_editing || (_authorsLoaded && _category.HasCategories && !_saving);
+            return;
+        }
 
         try
         {
@@ -266,7 +273,7 @@ public sealed class BookEditorPage : ThemedUserControl
                 Padding = new Padding(12, 0, 8, 0)
             };
             _condition = replacement;
-            _classificationCard.Controls.Add(replacement);
+            _inventoryCard.Controls.Add(replacement);
             replacement.MouseWheel += HandleWheel;
             previous.Dispose();
             replacement.ApplyTheme();
@@ -721,9 +728,10 @@ public sealed class BookEditorPage : ThemedUserControl
         _descriptionLabel = MakeLabel("Description");
         _authorsLabel = MakeLabel("Authors");
         _categoryLabel = MakeLabel("Category");
-        _conditionLabel = MakeLabel("Condition");
+        _conditionLabel = MakeLabel(existing is null ? "Initial Copy Condition" : "Overall Condition");
         _totalLabel = MakeLabel("Total Copies");
         _availableLabel = MakeLabel("Available Copies");
+        _verifiedLabel = MakeLabel("Verified Copies");
 
         BuildLayout();
         PopulateExistingBook();
@@ -776,8 +784,10 @@ public sealed class BookEditorPage : ThemedUserControl
         _classificationCard = new ThemedSectionCard(_classificationSection, IconChar.Tags);
         _inventoryCard = new ThemedSectionCard(_inventorySection, IconChar.BookOpen);
         _bookCard.AddFields(_coverLabel, _cover, _isbnLabel, _isbn, _lookup, _titleLabel, _title);
-        _classificationCard.AddFields(_categoryLabel, _category, _conditionLabel, _condition, _authorsLabel, _authors);
-        _inventoryCard.AddFields(_totalLabel, _total, _availableLabel, _available, _manageCopies, _descriptionLabel, _bookDescription);
+        _classificationCard.AddFields(_categoryLabel, _category, _authorsLabel, _authors);
+        _inventoryCard.AddFields(_conditionLabel, _condition, _totalLabel, _total, _availableLabel, _available, _manageCopies, _descriptionLabel, _bookDescription);
+        if (_existing is not null) _inventoryCard.AddFields(_verifiedLabel);
+        else _verifiedLabel.Dispose();
         _content.Controls.AddRange(new Control[] { _bookCard, _classificationCard, _inventoryCard });
         _actionFooter.Controls.AddRange(new Control[]
         {
@@ -1049,10 +1059,24 @@ public sealed class BookEditorPage : ThemedUserControl
 
         w = Math.Max(1, classificationWidth - 2 * pad);
         Field(_categoryLabel, _category, pad, ref b, w, 40, labelGap, fieldGap);
-        Field(_conditionLabel, _condition, pad, ref b, w, 40, labelGap, fieldGap);
         Field(_authorsLabel, _authors, pad, ref b, w, ViewAuthorHeight(w), labelGap, fieldGap);
 
         w = Math.Max(1, inventoryWidth - 2 * pad);
+        // Condition and copy counts share the Inventory card.
+        if (_existing is not null && _viewValues.TryGetValue("Verified", out var verified) && w >= 250)
+        {
+            int numberWidth = (w - 12) / 2;
+            int otherY = c;
+            Field(_conditionLabel, _condition, pad, ref c, numberWidth, 40, labelGap, fieldGap);
+            Field(_verifiedLabel, verified, pad + numberWidth + 12, ref otherY, w - numberWidth - 12, 40, labelGap, fieldGap);
+            c = Math.Max(c, otherY);
+        }
+        else
+        {
+            Field(_conditionLabel, _condition, pad, ref c, w, 40, labelGap, fieldGap);
+            if (_viewValues.TryGetValue("Verified", out var verifiedValue))
+                Field(_verifiedLabel, verifiedValue, pad, ref c, w, 40, labelGap, fieldGap);
+        }
         // Keep the numeric captions readable in compact columns.
         if (_existing is null)
         {
@@ -1109,7 +1133,7 @@ public sealed class BookEditorPage : ThemedUserControl
         foreach (string key in new[]
         {
             "ISBN", "Title", "Description", "Authors", "Category",
-            "Condition", "Total", "Available"
+            "Condition", "Total", "Available", "Verified"
         })
         {
             var label = new Label
@@ -1131,7 +1155,7 @@ public sealed class BookEditorPage : ThemedUserControl
             var card = key switch
             {
                 "ISBN" or "Title" => _bookCard,
-                "Category" or "Condition" or "Authors" => _classificationCard,
+                "Category" or "Authors" => _classificationCard,
                 _ => _inventoryCard
             };
             card.Controls.Add(label);
@@ -1149,6 +1173,7 @@ public sealed class BookEditorPage : ThemedUserControl
         _viewValues["Condition"].Text = _existing.StatusName;
         _viewValues["Total"].Text = _existing.TotalCopies.ToString();
         _viewValues["Available"].Text = _existing.LendableCopies.ToString();
+        _viewValues["Verified"].Text = Math.Max(0, _existing.TotalCopies - _existing.ProvisionalCopies).ToString();
     }
 
     private int ViewAuthorHeight(int width)
@@ -1164,7 +1189,7 @@ public sealed class BookEditorPage : ThemedUserControl
 
     private void PositionViewValues()
     {
-        if (_existing is null) return;
+        if (_existing is null || _viewValues.Count == 0) return;
         var mapped = new (string Key, Control Target)[]
         {
             ("ISBN", _isbn), ("Title", _title),
@@ -1176,10 +1201,12 @@ public sealed class BookEditorPage : ThemedUserControl
         {
             Label overlay = _viewValues[key];
             overlay.Bounds = target.Bounds;
-            overlay.Visible = !_editing;
+            bool inventory = key is "Condition" or "Total" or "Available";
+            bool showValue = inventory || !_editing;
+            overlay.Visible = showValue;
             overlay.TabStop = false;
-            target.Visible = _editing;
-            if (!_editing) overlay.BringToFront();
+            target.Visible = !showValue;
+            if (showValue) overlay.BringToFront();
         }
         _lookup.Visible = _editing;
         _cancelEdit.Visible = _existing is not null && _editing;
@@ -1203,7 +1230,12 @@ public sealed class BookEditorPage : ThemedUserControl
         {
             _authors.Enabled = _editing;
             _category.Enabled = _editing;
-            _condition.Enabled = _editing;
+            _condition.Enabled = false;
+            _total.Enabled = false;
+            _available.Enabled = false;
+            _condition.TabStop = false;
+            _total.TabStop = false;
+            _available.TabStop = false;
         }
         ArrangeForm();
         _save.Invalidate();
@@ -1220,10 +1252,11 @@ public sealed class BookEditorPage : ThemedUserControl
         _validation.Register(_category,
             () => SelectedCategoryId > 0,
             "Select a category.");
-        _validation.Register(_condition,
-            () => _condition.SelectedIndex >= 0 &&
-                  _condition.SelectedIndex < _statusIds.Length,
-            "Select a valid book condition.");
+        if (_existing is null)
+            _validation.Register(_condition,
+                () => _condition.SelectedIndex >= 0 &&
+                      _condition.SelectedIndex < _statusIds.Length,
+                "Select a valid initial copy condition.");
         _validation.Register(_authors,
             () => _authors.SelectedAuthorIds.Count > 0 ||
                   _authors.SelectedPendingAuthorNames.Count > 0,
@@ -1242,9 +1275,10 @@ public sealed class BookEditorPage : ThemedUserControl
             !string.IsNullOrWhiteSpace(_title.Text), "Required");
         SetValidationCaption(_categoryLabel, "Category",
             SelectedCategoryId > 0, "Select a category");
-        SetValidationCaption(_conditionLabel, "Condition",
-            _condition.SelectedIndex >= 0 && _condition.SelectedIndex < _statusIds.Length,
-            "Select a condition");
+        if (_existing is null)
+            SetValidationCaption(_conditionLabel, "Initial Copy Condition",
+                _condition.SelectedIndex >= 0 && _condition.SelectedIndex < _statusIds.Length,
+                "Select a condition");
         SetValidationCaption(_authorsLabel, "Authors",
             _authors.SelectedAuthorIds.Count > 0 ||
             _authors.SelectedPendingAuthorNames.Count > 0, "Select an author");
@@ -1265,7 +1299,7 @@ public sealed class BookEditorPage : ThemedUserControl
         foreach (var (label, caption) in new[]
         {
             (_titleLabel, "Book Title"), (_categoryLabel, "Category"),
-            (_conditionLabel, "Condition"), (_authorsLabel, "Authors")
+            (_conditionLabel, _existing is null ? "Initial Copy Condition" : "Overall Condition"), (_authorsLabel, "Authors")
         })
         {
             label.Text = caption;
@@ -1294,8 +1328,8 @@ public sealed class BookEditorPage : ThemedUserControl
 
         // Numeric controls already clamp invalid input. Keep the existing
         // reserved-copy protection and explicitly verify it before saving.
-        if (_total.Value < _reservedCopies || _available.Value < 0 ||
-            _available.Value > _total.Value - _reservedCopies)
+        if (_existing is null && (_total.Value < _reservedCopies || _available.Value < 0 ||
+            _available.Value > _total.Value - _reservedCopies))
         {
             ThemedMessageDialog.ShowAlert(FindForm(), "Check Inventory",
                 "Available copies cannot exceed total copies minus reserved copies.", danger: true);
@@ -1307,9 +1341,9 @@ public sealed class BookEditorPage : ThemedUserControl
             _title.Text.Trim(),
             _bookDescription.Text,
             SelectedCategoryId,
-            _statusIds[_condition.SelectedIndex],
-            _total.Value,
-            _existing is null ? InitialAvailability() : _available.Value,
+            _existing?.StatusId ?? _statusIds[_condition.SelectedIndex],
+            _existing?.TotalCopies ?? _total.Value,
+            _existing?.AvailableCopies ?? InitialAvailability(),
             _coverPath,
             _authors.SelectedAuthorIds,
             _authors.SelectedPendingAuthorNames);

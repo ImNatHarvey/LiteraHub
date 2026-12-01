@@ -241,47 +241,18 @@ public sealed class BookRepository : IBookRepository
             if ((input.PendingAuthorNames?.Count ?? 0) > 0)
                 await DelegationGuard.LoadAsync(conn, tx, actor, RolePermission.AuthorsAdd, RolePermission.AuthorsView);
             if (!ReferenceEquals(_session.Current, actor)) throw new RolePermissionDeniedException(RolePermission.BooksEdit);
-            var resolvedAuthors = await ResolveAuthorsAsync(conn, tx, input, actor);
+            var resolvedAuthors = await ResolveAuthorsAsync(conn, tx, input, actor, validateCondition: false);
 
-            // Lock the book row until the transaction completes.
-            // Existing borrowed copies cannot be silently erased.
-            var current = await conn.QuerySingleOrDefaultAsync<CopyState>(
-                """
-                SELECT TotalCopies, AvailableCopies, StatusId
-                FROM dbo.Books WITH (UPDLOCK, HOLDLOCK)
-                WHERE BookId = @BookId;
-                """,
+            // Existing-title edits are metadata-only. Keep the title lock, but never
+            // use editor snapshots to modify copies, aggregate counts or condition.
+            int exists = await conn.ExecuteScalarAsync<int>(
+                "SELECT COUNT(*) FROM dbo.Books WITH (UPDLOCK,HOLDLOCK) WHERE BookId=@BookId;",
                 new { BookId = bookId }, tx);
-
-            if (current is null)
+            if (exists == 0)
             {
                 await tx.RollbackAsync();
                 return false;
             }
-
-            await BookCopyInventory.InitializeAsync(conn, tx, bookId);
-            current = await conn.QuerySingleAsync<CopyState>("SELECT TotalCopies,AvailableCopies,StatusId FROM dbo.Books WHERE BookId=@BookId;", new { BookId = bookId }, tx);
-            // Only actual unreturned loans and ready reservations are commitments.
-            int activeLoans = await conn.ExecuteScalarAsync<int>(
-                """
-                SELECT COUNT(*)
-                FROM dbo.BorrowReturns WITH (UPDLOCK, HOLDLOCK)
-                WHERE BookId = @BookId
-                  AND Status = N'Borrowed'
-                  AND ReturnDate IS NULL;
-                """,
-                new { BookId = bookId }, tx);
-
-            int reserved = await conn.ExecuteScalarAsync<int>("""
-                SELECT COUNT(*) FROM dbo.BookRequests WITH (UPDLOCK,HOLDLOCK)
-                WHERE BookId=@BookId AND Status=N'Ready';
-                """, new { BookId = bookId }, tx);
-            long committed = (long)activeLoans + reserved;
-            if (input.TotalCopies < committed ||
-                input.AvailableCopies > input.TotalCopies - committed)
-                throw new InvalidOperationException("Copy counts conflict with active loans or reservations.");
-            await BookCopyInventory.ApplyCatalogEditAsync(conn, tx, bookId, input, current.TotalCopies, current.AvailableCopies, current.StatusId,
-                actor.UserId);
 
             int affected = await conn.ExecuteAsync(
                 """
@@ -290,7 +261,6 @@ public sealed class BookRepository : IBookRepository
                     Title = @Title,
                     Description = @Description,
                     CategoryId = @CategoryId,
-                    StatusId = CASE WHEN TotalCopies=0 THEN @StatusId ELSE StatusId END,
                     CoverPath = @CoverPath
                 WHERE BookId = @BookId;
                 """,
@@ -301,7 +271,6 @@ public sealed class BookRepository : IBookRepository
                     input.Title,
                     input.Description,
                     input.CategoryId,
-                    input.StatusId,
                     input.CoverPath
                 },
                 tx);
@@ -454,7 +423,7 @@ public sealed class BookRepository : IBookRepository
     private async Task<int[]> ResolveAuthorsAsync(
         System.Data.Common.DbConnection conn,
         System.Data.Common.DbTransaction tx,
-        BookInput input, UserSession actor)
+        BookInput input, UserSession actor, bool validateCondition = true)
     {
         var ids = input.AuthorIds.Distinct().ToList();
         var pending = input.PendingAuthorNames ?? Array.Empty<string>();
@@ -524,14 +493,14 @@ public sealed class BookRepository : IBookRepository
         }
 
         var validated = input with { AuthorIds = ids.Distinct().ToArray() };
-        await ValidateReferencesAsync(conn, tx, validated);
+        await ValidateReferencesAsync(conn, tx, validated, validateCondition);
         return validated.AuthorIds.ToArray();
     }
 
     private static async Task ValidateReferencesAsync(
         System.Data.Common.DbConnection conn,
         System.Data.Common.DbTransaction tx,
-        BookInput input)
+        BookInput input, bool validateCondition)
     {
         int valid = await conn.ExecuteScalarAsync<int>(
             """
@@ -541,23 +510,24 @@ public sealed class BookRepository : IBookRepository
                     WHERE CategoryId = @CategoryId
                       AND IsActive = 1
                 )
-                AND EXISTS (
+                AND (@ValidateCondition = 0 OR EXISTS (
                     SELECT 1 FROM dbo.BookStatuses
                     WHERE StatusId = @StatusId
                       AND IsActive = 1
-                )
+                ))
             THEN 1 ELSE 0 END;
             """,
             new
             {
                 input.CategoryId,
-                input.StatusId
+                input.StatusId,
+                ValidateCondition = validateCondition
             },
             tx);
 
         if (valid != 1)
             throw new InvalidOperationException(
-                "Select an active category and book status.");
+                validateCondition ? "Select an active category and book status." : "Select an active category.");
 
         int[] selectedCategories =
             (input.CategoryIds ?? new[] { input.CategoryId }).Distinct().ToArray();
@@ -687,10 +657,4 @@ public sealed class BookRepository : IBookRepository
         public int AuthorId { get; set; }
     }
 
-    private sealed class CopyState
-    {
-        public int StatusId { get; set; }
-        public int TotalCopies { get; set; }
-        public int AvailableCopies { get; set; }
-    }
 }
