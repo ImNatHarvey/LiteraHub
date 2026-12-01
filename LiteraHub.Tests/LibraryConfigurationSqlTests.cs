@@ -46,9 +46,23 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
             await db.ExecuteAsync("UPDATE dbo.Users SET PasswordHash=@hash WHERE UserId=@owner", new { hash = hasher.Hash("ResetFixturePassword123!"), owner });
             await Assert.ThrowsAsync<InvalidOperationException>(() => repo.FactoryResetAsync("ResetFixturePassword123!", "RESET"));
             Assert.Equal(database, await db.ExecuteScalarAsync<string>("SELECT DB_NAME();"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => repo.RestoreDatabaseAsync("not-a-backup", "ResetFixturePassword123!", "RESTORE"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => repo.RestoreDatabaseAsync("not-a-backup", "ResetFixturePassword123!", "WRONG"));
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => repo.RestoreDatabaseAsync("not-a-backup", "IncorrectPassword123!", "RESTORE"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => repo.SetAutomaticBackupAsync(true, "ResetFixturePassword123!"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => repo.RunAutomaticBackupIfDueAsync());
             var state = await repo.GetDatabaseStateAsync();
             Assert.Equal(database, state.DatabaseName);
             Assert.Equal(state.ExpectedSchemaVersion, state.SchemaVersion);
+            Assert.True(state.AutomaticBackupEnabled);
+            // An explicit opt-out overrides the enabled-by-default policy.
+            await db.ExecuteAsync("INSERT dbo.Settings(SettingKey,SettingValue) VALUES(N'AutomaticBackupEnabled',N'0');");
+            Assert.False((await repo.GetDatabaseStateAsync()).AutomaticBackupEnabled);
+            await db.ExecuteAsync("UPDATE dbo.Settings SET SettingValue=N'1' WHERE SettingKey=N'AutomaticBackupEnabled';");
+            Assert.True((await repo.GetDatabaseStateAsync()).AutomaticBackupEnabled);
+            await db.ExecuteAsync("DELETE dbo.Settings WHERE SettingKey=N'AutomaticBackupEnabled';");
+            Assert.True((await repo.GetDatabaseStateAsync()).AutomaticBackupEnabled);
+            Assert.Null(state.LastAutomaticBackupUtc);
             Assert.Null(state.LastRestore);
             Assert.Null(state.LastBackup);
             var initial = await repo.GetAsync(); Assert.Equal(13, initial.Count); Assert.Equal("1", initial["BlockOverdueBorrowing"]);
@@ -82,6 +96,9 @@ public sealed class LibraryConfigurationSqlTests(ITestOutputHelper output)
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.VerifyExistingBackupAsync("not-a-backup", "TestPassword123"));
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.TestRestoreAsync("not-a-backup", "TestPassword123"));
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.FactoryResetAsync("TestPassword123", "RESET"));
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.SetAutomaticBackupAsync(true, "TestPassword123"));
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.RunAutomaticBackupIfDueAsync());
+            await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.RestoreDatabaseAsync("not-a-backup", "TestPassword123", "RESTORE"));
             session.SignIn(actor with { SessionVersion = version + 1 });
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.CreateVerifiedBackupAsync("NotTheOwnerPassword123!"));
             await Assert.ThrowsAsync<RolePermissionDeniedException>(() => repo.GetAsync());

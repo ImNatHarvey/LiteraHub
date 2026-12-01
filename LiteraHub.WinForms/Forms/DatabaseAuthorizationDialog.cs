@@ -46,6 +46,10 @@ internal sealed class DatabaseAuthorizationDialog : Form
             _busy = true; confirm.Enabled = cancel.Enabled = _password.Enabled = typed.Enabled = false;
             feedback.ForeColor = c.TextMuted; feedback.Text = "Working on SQL Server…";
             try { Result = await execute(_password.Text); _password.Text = ""; _busy = false; DialogResult = DialogResult.OK; Close(); }
+            catch (LiteraHub.Data.Repositories.LibraryConfigurationRepository.RecoveryRequiredException ex)
+            {
+                System.Diagnostics.Debug.WriteLine(ex); Result = ex.Message; _busy = false; DialogResult = DialogResult.Abort; Close();
+            }
             catch (UnauthorizedAccessException ex) { _busy = false; _password.Enabled = true; _password.Text = ""; Error(ex.Message); }
             catch (InvalidOperationException ex) { System.Diagnostics.Debug.WriteLine(ex); _busy = false; _password.Enabled = true; feedback.ForeColor = c.Danger; feedback.Text = ex.Message; ThemedMessageDialog.ShowAlert(this, "Database Management", ex.Message, true); }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); _busy = false; _password.Enabled = true; feedback.ForeColor = c.Danger; feedback.Text = "Operation not confirmed. Check server permissions and backup availability before retrying."; }

@@ -9,7 +9,7 @@ namespace LiteraHub.WinForms.Pages;
 internal sealed class DatabaseManagementPage : ThemedUserControl
 {
     private readonly LibraryConfigurationRepository _repository;
-    private readonly Label _note = new() { Text = "Create a verified recovery backup. Stored on SQL Server; restrict access to the backup folder.", UseMnemonic = false };
+    private readonly Label _note = new() { Text = "Create a verified recovery backup. Auto backup runs daily while the System Owner is signed in.", UseMnemonic = false };
     private readonly Label _status = new() { Text = "Choose a backup to verify or test recovery.", UseMnemonic = false };
     private readonly Label _historyNote = new() { Text = "Latest 100 backup history records. A history record does not guarantee that the file still exists or can be restored.", UseMnemonic = false };
     private readonly CenteredIconButton _backup = new() { Text = "Create Backup", IconChar = IconChar.Database, IconSize = 16 };
@@ -18,7 +18,10 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
     private readonly ThemedDataGridView _grid = new() { Dock = DockStyle.None, ReadOnlyDisplayMode = false };
     private readonly CenteredIconButton _testRestore = new() { Text = "Test Restore", IconChar = IconChar.History, IconSize = 16 };
     private readonly CenteredIconButton _reset = new() { Text = "Factory Reset", IconChar = IconChar.SyncAlt, IconSize = 16 };
-    private readonly Label _restoreNote = new() { Text = "Verify or test recovery of a selected backup. Live restore is not enabled.", UseMnemonic = false };
+    private readonly CenteredIconButton _liveRestore = new() { Text = "Restore Database", IconChar = IconChar.History, IconSize = 16 };
+    private readonly CenteredIconButton _autoBackup = new() { Text = "Disable Auto Backup", IconChar = IconChar.SyncAlt, IconSize = 16 };
+    private bool _autoEnabled, _stateKnown;
+    private readonly Label _restoreNote = new() { Text = "Verify, test or restore the selected backup into LiteraHub.", UseMnemonic = false };
     private readonly Label _resetNote = new() { Text = "Erase LiteraHub, including accounts and history. A verified backup is required. Reopen for first-time setup.", UseMnemonic = false };
     private readonly Label _selection = new() { Text = "No backup selected", UseMnemonic = false, AutoEllipsis = true };
     private readonly ToolTip _tips = new();
@@ -55,8 +58,8 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         _history = new ThemedSectionCard(new Label { Text = "Backup History" }, IconChar.History);
         _restoreCard = new ThemedSectionCard(new Label { Text = "Database Restore" }, IconChar.History);
         _resetCard = new ThemedSectionCard(new Label { Text = "Database Reset" }, IconChar.SyncAlt);
-        _actions.AddFields(_note, _backup);
-        _restoreCard.AddFields(_restoreNote, _verify, _testRestore);
+        _actions.AddFields(_note, _backup, _autoBackup);
+        _restoreCard.AddFields(_restoreNote, _verify, _testRestore, _liveRestore);
         _resetCard.AddFields(_resetNote, _reset);
         _history.AddFields(_historyNote, _status, _selection, _grid, _refresh);
         _tips.SetToolTip(_refresh, "Refresh History");
@@ -104,6 +107,9 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         _verify.Click += async (_, _) => await VerifyAsync();
         _testRestore.Click += async (_, _) => await TestRestoreAsync();
         _reset.Click += async (_, _) => await FactoryResetAsync();
+        _liveRestore.Click += async (_, _) => await LiveRestoreAsync();
+        _autoBackup.Click += async (_, _) => await ToggleAutomaticBackupAsync();
+        _tips.SetToolTip(_autoBackup, "Enable or disable daily automatic backup during System Owner sessions.");
         _body.Resize += (_, _) => Arrange(); _scroll.Resize += (_, _) => Arrange();
         ApplyTheme(); Arrange();
     }
@@ -119,7 +125,8 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
     private void UpdateSelection()
     {
         string? path = SelectedPath;
-        _verify.Enabled = _testRestore.Enabled = !IsBusy && path is not null;
+        _verify.Enabled = _testRestore.Enabled = _liveRestore.Enabled = !IsBusy && path is not null;
+        _autoBackup.Enabled = !IsBusy && _stateKnown;
         _reset.Enabled = !IsBusy;
         _selection.Text = path is null ? "No backup selected" : "Selected backup: " + path.Replace('\\', '/').Split('/').Last();
         _tips.SetToolTip(_selection, path ?? "Select a backup from the list.");
@@ -157,13 +164,16 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
             string backup = state.LastBackup is DateTime last ? last.ToString("MMM dd, yyyy HH:mm") : "No backup recorded";
             string freshness = state.LastBackup is DateTime date && date <= state.ServerNow && state.ServerNow - date < TimeSpan.FromHours(24) ? "Recent (<24h)" : "Backup recommended";
             if (state.LastBackup is DateTime future && future > state.ServerNow) freshness = "Check server clock";
-            _backupState.Text = $"Last backup: {backup} · {freshness} · Auto backup: not configured";
+            _autoEnabled = state.AutomaticBackupEnabled; _stateKnown = true;
+            _autoBackup.Text = _autoEnabled ? "Disable Auto Backup" : "Enable Auto Backup";
+            _backupState.Text = $"Last backup: {backup} · {freshness} · Auto: {(_autoEnabled ? "On (owner session)" : "Off")}";
+            _tips.SetToolTip(_autoBackup, state.LastAutomaticBackupUtc is DateTime auto ? $"Last verified automatic backup (UTC): {auto:MMM dd, yyyy HH:mm}" : "No verified automatic backup recorded.");
             foreach (var label in new[] { _databaseState, _recoveryState, _backupState }) _tips.SetToolTip(label, label.Text);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine(ex);
-            if (!IsDisposed) { _databaseState.Text = "Database status unavailable."; _recoveryState.Text = "Restore history unknown."; _backupState.Text = "Backup freshness unknown · Auto backup: not configured"; }
+            if (!IsDisposed) { _stateKnown = false; _databaseState.Text = "Database status unavailable."; _recoveryState.Text = "Restore history unknown."; _backupState.Text = "Backup freshness unknown · Auto backup: unknown"; }
         }
     }
 
@@ -240,6 +250,55 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         finally { if (!IsDisposed) SetBusy(false); }
     }
 
+
+    private async Task ToggleAutomaticBackupAsync()
+    {
+        if (IsBusy || IsDisposed || !_stateKnown) return;
+        bool enable = !_autoEnabled;
+        SetBusy(true);
+        try
+        {
+            string action = enable ? "Enable Auto Backup" : "Disable Auto Backup";
+            using var dialog = new DatabaseAuthorizationDialog(action,
+                enable ? "Allow verified daily backups while the System Owner is signed in. No password is stored. Backups are retained until manually removed by the SQL administrator." : "Stop future automatic backups. Existing backup files remain intact.", action, password => _repository.SetAutomaticBackupAsync(enable, password));
+            if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
+            _status.Text = dialog.Result;
+            await ReadStateAsync();
+        }
+        catch (Exception ex) { if (!IsDisposed) ShowError(ex); }
+        finally { if (!IsDisposed) SetBusy(false); }
+    }
+
+    private void LiveRestoreCoreClose(string title, string message, bool error)
+    {
+        ThemedMessageDialog.ShowAlert(FindForm(), title, message, error);
+    }
+
+    private async Task LiveRestoreAsync()
+    {
+        if (IsBusy || IsDisposed || SelectedPath is not string path) return;
+        SetBusy(true);
+        bool close = false;
+        try
+        {
+            using var dialog = new DatabaseAuthorizationDialog("Confirm Database Restore",
+                "Replace LiteraHub with the selected backup? Newer records and credentials may be lost. Close all other LiteraHub and SSMS sessions. A verified recovery backup is required. Reopen and sign in with the restored credentials.",
+                "Restore Database", password => _repository.RestoreDatabaseAsync(path, password, "RESTORE"), "RESTORE");
+            var result = dialog.ShowDialog(FindForm());
+            if (result == DialogResult.Abort) { close = true; LiveRestoreCoreClose("Recovery Required", dialog.Result, true); return; }
+            if (result != DialogResult.OK) return;
+            close = true;
+            LiveRestoreCoreClose("Database Restored", "LiteraHub was restored. Reopen the app and sign in with restored credentials. Auto backup is off until enabled again. Recovery backup:\n" + dialog.Result, false);
+        }
+        catch (Exception ex) { if (!IsDisposed) ShowError(ex); }
+        finally
+        {
+            if (!IsDisposed) SetBusy(false);
+            if (close) FindForm()?.Close();
+        }
+        await Task.CompletedTask;
+    }
+
     private async Task FactoryResetAsync()
     {
         if (IsBusy || IsDisposed) return;
@@ -274,7 +333,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         try
         {
             int width = Math.Max(1, _body.ClientSize.Width), pad = 16, gap = 12;
-            int columns = width >= 780 ? 3 : 1, cardHeight = 232;
+            int columns = width >= 780 ? 3 : 1, cardHeight = 264;
             int stateHeight = 140, cardTop = stateHeight + gap;
             _stateCard.SetBounds(0, 0, width, stateHeight);
             int sy = _stateCard.ArrangeHeading(width, pad), sw = Math.Max(1, width - 2 * pad);
@@ -290,9 +349,9 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
                 cards[i].ArrangeHeading(cards[i].Width, pad);
             }
             int aw = Math.Max(1, _actions.Width - pad * 2), rw = Math.Max(1, _restoreCard.Width - pad * 2), zw = Math.Max(1, _resetCard.Width - pad * 2);
-            _note.SetBounds(pad, 48, aw, 76); _backup.SetBounds(pad, cardHeight - pad - 40, aw, 40);
-            _restoreNote.SetBounds(pad, 48, rw, 66);
-            _verify.SetBounds(pad, cardHeight - pad - 88, rw, 40); _testRestore.SetBounds(pad, cardHeight - pad - 40, rw, 40);
+            _note.SetBounds(pad, 48, aw, 76); _autoBackup.SetBounds(pad, cardHeight - pad - 88, aw, 40); _backup.SetBounds(pad, cardHeight - pad - 40, aw, 40);
+            _restoreNote.SetBounds(pad, 48, rw, 60);
+            _verify.SetBounds(pad, cardHeight - pad - 136, rw, 40); _testRestore.SetBounds(pad, cardHeight - pad - 88, rw, 40); _liveRestore.SetBounds(pad, cardHeight - pad - 40, rw, 40);
             _resetNote.SetBounds(pad, 48, zw, 82); _reset.SetBounds(pad, cardHeight - pad - 40, zw, 40);
             int top = cardTop + ((cards.Length + columns - 1) / columns) * (cardHeight + gap);
             _history.SetBounds(0, top, width, Math.Max(284, _scroll.ClientSize.Height - top));
@@ -302,7 +361,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
             _status.SetBounds(pad, y + 26, w, 32);
             _grid.SetBounds(pad, y + 60, w, Math.Max(1, _history.Height - y - 60 - pad - 30));
             _selection.SetBounds(pad, _history.Height - pad - 26, w, 26);
-            _verify.BringToFront(); _testRestore.BringToFront();
+            _verify.BringToFront(); _testRestore.BringToFront(); _liveRestore.BringToFront(); _autoBackup.BringToFront();
             _body.Height = _history.Bottom; _scroll.RefreshMetrics();
             if (_body.ClientSize.Width != width && IsHandleCreated) BeginInvoke(new Action(Arrange));
         }
@@ -314,7 +373,7 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         base.ApplyTheme(); var c = Theme.Colors;
         _body.BackColor = c.Background;
         foreach (var label in new[] { _note, _status, _historyNote, _restoreNote, _resetNote, _selection, _databaseState, _recoveryState, _backupState }) { label.BackColor = c.Surface; label.ForeColor = c.TextMuted; label.Font = Theme.Body; }
-        _backup.Font = _refresh.Font = _verify.Font = _testRestore.Font = _reset.Font = Theme.BodyStrong;
+        _backup.Font = _refresh.Font = _verify.Font = _testRestore.Font = _reset.Font = _liveRestore.Font = _autoBackup.Font = Theme.BodyStrong;
         _selection.ForeColor = c.Accent;
         _count.Font = _pageLabel.Font = Theme.Body; _rowsLabel.Font = Theme.Caption;
         _count.ForeColor = _rowsLabel.ForeColor = c.TextMuted; _pageLabel.ForeColor = c.Text;
@@ -323,6 +382,8 @@ internal sealed class DatabaseManagementPage : ThemedUserControl
         if (_grid.Columns.Count > 2) { _grid.Columns[2].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter; _grid.Columns[2].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter; }
         SemanticActionStyle.Apply(_verify, SemanticAction.Neutral);
         SemanticActionStyle.Apply(_testRestore, SemanticAction.Neutral);
+        SemanticActionStyle.Apply(_liveRestore, SemanticAction.Cancel);
+        SemanticActionStyle.Apply(_autoBackup, SemanticAction.Neutral);
         SemanticActionStyle.Apply(_reset, SemanticAction.Cancel);
         SemanticActionStyle.Apply(_backup, SemanticAction.Accent); SemanticActionStyle.Apply(_refresh, SemanticAction.Neutral);
     }

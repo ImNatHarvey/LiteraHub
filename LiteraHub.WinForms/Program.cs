@@ -198,6 +198,24 @@ internal static class Program
                 students,
                 staffUsers, roles, profile, studentAccounts, circulationMaintenance, copyInventory, configuration, reports, activity, staffNotices);
 
+            // Owner-authorized, application-based schedule. It runs only during an active owner session.
+            using var automaticBackupTimer = new System.Windows.Forms.Timer { Interval = 300000 };
+            bool automaticBackupRunning = false;
+            async Task CheckAutomaticBackupAsync()
+            {
+                if (automaticBackupRunning || shell.IsDisposed || Form.ActiveForm != shell || session.Current != login.Session) return;
+                automaticBackupRunning = true;
+                try { await configuration.RunAutomaticBackupIfDueAsync(); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+                finally { automaticBackupRunning = false; }
+            }
+            if (permissions.Can(RolePermission.LibraryConfigurationEdit))
+            {
+                automaticBackupTimer.Tick += async (_, _) => await CheckAutomaticBackupAsync();
+                shell.Shown += async (_, _) => { automaticBackupTimer.Start(); await CheckAutomaticBackupAsync(); };
+                shell.FormClosed += (_, _) => automaticBackupTimer.Stop();
+            }
+
             using (var maintenance = permissions.Can(RolePermission.BorrowReturnManageRequests)
                 ? new CirculationMaintenanceHost(shell, circulationMaintenance) : null)
             {
