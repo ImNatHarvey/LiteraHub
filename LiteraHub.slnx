@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/docs/">
     <File Path="docs/DECISIONS.md" />
+    <File Path="docs/DEPLOYMENT.md" />
     <File Path="docs/ENHANCEMENT_ROADMAP.md" />
     <File Path="docs/FILES.md" />
     <File Path="docs/OPEN_QUESTIONS.md" />

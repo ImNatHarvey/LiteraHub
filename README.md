@@ -1,117 +1,123 @@
 <div align="center">
   <img src="LiteraHub.WinForms/Assets/Brand/LiteraHub-Logo.png" alt="LiteraHub logo" width="120" />
   <h1>LiteraHub</h1>
-  <p>A desktop library management system for educational institutions.</p>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.1-blue" alt="Release candidate" />
+  <p>A Windows desktop library management system for educational institutions.</p>
+  <a href="https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0-rc.1"><img src="https://img.shields.io/badge/release-1.0.0--rc.1-blue" alt="Release candidate" /></a>
   <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10" />
-  <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Windows" />
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D4" alt="Windows x64" />
   <img src="https://img.shields.io/badge/database-SQL%20Server-CC2927" alt="SQL Server" />
 </div>
 
 ## Overview
 
-LiteraHub centralizes library catalog management, physical book inventory, student services and circulation in a responsive Windows desktop application. It provides distinct staff and student experiences, role-based permissions and nine application themes.
+Developed for STI College Balagtas Case Study #5, LiteraHub brings catalog management, physical copy inventory, circulation and student services together in a responsive, themeable desktop application. It includes separate staff and student portals, granular permissions and protected owner-only maintenance.
 
-**Release status:** Release candidate. Final installer validation and destructive database recovery testing are pending.
+## Download and install
+
+**[Download LiteraHub from GitHub Releases](https://github.com/ImNatHarvey/LiteraHub/releases)**
+
+| Download | Purpose |
+| --- | --- |
+| Windows Setup (.exe) | Per-user installation with Start menu and optional desktop shortcuts |
+| Portable ZIP | Extract the entire folder and run `LiteraHub.WinForms.exe` |
+| SHA256SUMS.txt | Verify the downloaded installer or archive |
+
+### Requirements
+
+- Supported Windows x64 environment compatible with .NET 10.
+- Microsoft SQL Server Express installed locally or an accessible compatible SQL Server instance.
+- Sufficient Windows-integrated SQL permissions for the intended operations.
+
+**SSMS is optional.** Visual Studio, Git, NuGet and a separate .NET runtime are not required by the self-contained release. SQL Server itself is not bundled.
+
+For a new standalone installation, install SQL Server Express with the named instance `SQLEXPRESS` and ensure the service is running. Install LiteraHub, launch it and follow the first-time System Owner credential setup. The application creates and migrates the `LiteraHub` database when the configured server and permissions allow it. Closing SQL Server's installer or SSMS does not stop the database service.
+
+The default configuration is `appsettings.json`:
+
+```json
+{
+  "Database": {
+    "Server": ".\\SQLEXPRESS",
+    "Name": "LiteraHub"
+  }
+}
+```
+
+Use the actual instance name if it differs. See the [installation and deployment guide](docs/DEPLOYMENT.md) for troubleshooting and upgrade instructions.
 
 ## Features
 
-| Module | Capabilities |
+| Area | Capabilities |
 | --- | --- |
-| Staff dashboard | Operational metrics, borrowing trends, alerts and quick actions |
+| Staff dashboard | Operational metrics, alerts and quick actions |
 | Catalog | Books, authors, categories, ISBN lookup and cover previews |
-| Physical inventory | Individual copy identifiers, condition tracking and copy history |
-| Students | Student records, PSGC address selection and account approval |
-| Circulation | Borrowing, returns, reservations, renewals and fines |
-| Student portal | Book discovery, personal borrowing history, requests and notifications |
-| Reports | Catalog and operational reports with PDF export |
-| Security | BCrypt password hashing, recovery, session validation and role-based access |
-| Activity log | Auditable library and security events |
-| System settings | Owner-only library policies, backup, verification, restoration and factory reset |
-| Interface | Shared themed controls, responsive layouts and nine themes |
+| Physical inventory | Individual copy IDs, conditions, eligibility and history |
+| Students | Student records, offline PSGC addresses and account approval |
+| Circulation | Borrowing, returns, reservations, renewals, fines and payment records |
+| Student portal | Browse, request, personal loans, renewals, fines, notifications and profile |
+| Reports | All Books, Books per Category, Author and Status; operational reports and PDF export |
+| Security | BCrypt, recovery passkeys, role-based permissions and session validation |
+| Activity and notifications | Auditable operations, persistent notices and read states |
+| Owner settings | Library policies, backup, verification, test restore, live restore and factory reset |
+| Interface | Nine themes, reusable controls, compact and maximized layouts, branded taskbar icons |
 
-Automatic backup checks run during an active System Owner session; they do not run while the application is closed. SQL backups exclude external image files.
+## Architecture and technology
 
-## Technology stack
-
-- C# and Windows Forms, .NET 10
-- Microsoft SQL Server and Dapper
-- BCrypt password hashing
-- xUnit unit and SQL integration tests
-- Git and GitHub Actions
-
-## Project structure
+C# · .NET 10 · Windows Forms · SQL Server · Dapper · BCrypt · xUnit · Inno Setup
 
 ```text
 LiteraHub/
-├── LiteraHub.Core/       # Models, interfaces and policies
+├── LiteraHub.Core/       # Models, policies and contracts
 ├── LiteraHub.Data/       # SQL repositories, bootstrap and migrations
-├── LiteraHub.Services/   # Business logic and validation
-├── LiteraHub.WinForms/   # Desktop interface, themes and shared controls
-├── LiteraHub.Tests/      # Automated tests
-├── docs/                 # Project documentation
-├── tools/                # Development and deployment utilities
+├── LiteraHub.Services/   # Business logic, validation and security
+├── LiteraHub.WinForms/   # Desktop UI, controls, themes and assets
+├── LiteraHub.Tests/      # Unit and SQL integration tests
+├── docs/                # Project and deployment documentation
+├── tools/               # Utilities and installer reference
 └── LiteraHub.slnx
 ```
 
-## Getting started
+## Development
 
-### Development prerequisites
-
-- Windows x64 compatible with .NET 10
-- Visual Studio with the .NET desktop development workload and .NET 10 support
-- SQL Server Express or an accessible compatible SQL Server instance
-- Git (for cloning the repository)
-- SQL Server Management Studio (optional)
-
-### Run from Visual Studio
-
-1. Clone the repository:
-
-   ```powershell
-   git clone https://github.com/ImNatHarvey/LiteraHub.git
-   cd LiteraHub
-   ```
-
-2. Open `LiteraHub.slnx` in Visual Studio.
-3. Restore NuGet packages and set `LiteraHub.WinForms` as the startup project.
-4. Check the database settings in `LiteraHub.WinForms/appsettings.json`. The development default is `.\SQLEXPRESS`, database `LiteraHub`, using Windows integrated authentication.
-5. Rebuild the solution and run the application.
-6. On a new database, follow the first-time System Owner setup. Existing databases are opened without intentionally resetting their records.
-
-The configured SQL Server must be reachable, and the Windows account must have appropriate permissions. Database initialization and maintenance may require additional SQL privileges. Do not grant unrestricted SQL administrator access to ordinary users.
-
-## Testing
-
-From the repository root, run:
+Clone the repository, open `LiteraHub.slnx` in Visual Studio with .NET 10 desktop support, restore packages, set `LiteraHub.WinForms` as startup project and rebuild. Configure the SQL instance in the project's `appsettings.json` if required. Run the application and complete owner setup for a new database.
 
 ```powershell
-$env:LITERAHUB_TEST_SQL_SERVER = ".\SQLEXPRESS"
-dotnet test
+git clone https://github.com/ImNatHarvey/LiteraHub.git
+cd LiteraHub
 ```
 
-Use a development/test SQL Server instance, not a production server. SQL integration tests create isolated test databases and require suitable database creation and cleanup permissions. Without the environment variable, SQL integration tests may be skipped.
+Run regression tests from the repository root on a development SQL Server instance with test database creation/cleanup permissions:
 
-Latest developer-reported regression: **162 passed, 0 failed, 0 skipped**. Database schema baseline: **V28**.
+```powershell
+$env:LITERAHUB_TEST_SQL_SERVER = ".\SQLEXPRESS"; dotnet test -c Release
+```
 
-## Publishing and deployment
-
-Publish `LiteraHub.WinForms` through Visual Studio using the Release configuration, `win-x64`, and self-contained deployment. Keep single-file publishing and trimming disabled. Distribute the entire published folder, including configuration, assets and dependencies.
-
-A self-contained release does not require Visual Studio or a separately installed .NET runtime on the destination computer. SQL Server access is still required. The Windows installer is a separate deployment step.
+Latest developer-reported Release regression (December 1, 2026): **162 passed, 0 failed, 0 skipped**. Without SQL configuration, integration tests may be skipped. Manual standalone and recovery testing were reported successful; factory-reset acceptance is tracked separately in the progress document.
 
 ## Security and recovery
 
-System Owner privileges are protected separately from ordinary assignable roles. Database maintenance requires owner authorization. Keep verified recovery backups in a protected location and test restoration on a disposable SQL Server instance before using destructive maintenance on live records. Direct SQL Server access remains a separate security boundary from application permissions.
+System Owner authorization is distinct from assignable roles. Use trusted library workstations; direct SQL access is a separate security boundary. Do not expose a privileged SQL connection to untrusted clients. Keep backups in protected storage and verify recovery before destructive operations. SQL backups do not include externally stored images. Automatic backup checks run during active owner sessions, not while the application is closed.
 
 ## Documentation
 
-See the [docs directory](docs/) for development notes, architecture, schema and progress records. Some historical documents may describe earlier development baselines.
+- [Project brief and case-study compliance](docs/PROJECT_BRIEF.md)
+- [Architecture decisions](docs/DECISIONS.md)
+- [Database schema](docs/SCHEMA.md)
+- [File map](docs/FILES.md)
+- [Installation and deployment](docs/DEPLOYMENT.md)
+- [Progress and acceptance evidence](docs/PROGRESS.md)
+- [Development roadmap](docs/ENHANCEMENT_ROADMAP.md)
+- [Known limitations and open questions](docs/OPEN_QUESTIONS.md)
+- [Maintenance handoff](docs/SESSION_HANDOFF.md)
 
-## Project status
+## Release status
 
-LiteraHub is in final pre-release validation. Remaining work includes installation testing, full visual regression, isolated live restore and factory-reset validation, and final documentation reconciliation.
+The RC1 installer and portable ZIP are published. Stable v1.0.0 packaging is pending; this README does not claim that the stable release already exists. Minor search-format and gender-substring issues are accepted for future maintenance. See the progress and open questions documents for remaining release gates.
 
-## Credits
+## Development team
 
-Developed as an educational library management system project by the LiteraHub development team.
+- Josh Harvey Crisologo
+- Christian John Flores
+- John Eric Dela Cruz
+
+STI College Balagtas · Bachelor of Science in Information Technology
