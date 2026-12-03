@@ -1,69 +1,72 @@
 <div align="center">
-  <img src="LiteraHub.WinForms/Assets/Brand/LiteraHub-Logo.png" alt="LiteraHub logo" width="120" />
-  <h1>LiteraHub</h1>
-  <p>A Windows desktop library management system for educational institutions.</p>
-  <a href="https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-1.0.0-blue" alt="Stable release" /></a>
-  <img src="https://img.shields.io/badge/.NET-10-512BD4" alt=".NET 10" />
-  <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D4" alt="Windows x64" />
-  <img src="https://img.shields.io/badge/database-SQL%20Server-CC2927" alt="SQL Server" />
+
+<img src="LiteraHub.WinForms/Assets/Brand/LiteraHub-Logo.png" alt="LiteraHub logo" width="100" />
+
+# LiteraHub
+
+**A Windows desktop library management system for educational institutions**
+
+[Repository](https://github.com/ImNatHarvey/LiteraHub) · [Download v1.0.0](https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0) · [Deployment guide](docs/DEPLOYMENT.md)
+
 </div>
 
 ## Overview
 
-Developed for STI College Balagtas Case Study #5, LiteraHub brings catalog management, physical copy inventory, circulation and student services together in a responsive, themeable desktop application. It includes separate staff and student portals, granular permissions and protected owner-only maintenance.
+LiteraHub brings catalog management, physical copy inventory, circulation and student services into a responsive, themeable desktop application. Developed for STI College Case Study, the system includes separate staff and student portals, granular permissions and protected owner-only maintenance.
 
-## Download and install
+**Release:** Stable v1.0.0, published December 1, 2026. Installer, portable ZIP and SHA256 checksums are available from [GitHub Releases](https://github.com/ImNatHarvey/LiteraHub/releases).
 
-**[Download LiteraHub from GitHub Releases](https://github.com/ImNatHarvey/LiteraHub/releases)**
+## 👥 Collaborators
 
-| Download | Purpose |
-| --- | --- |
-| Windows Setup (.exe) | Per-user installation with Start menu and optional desktop shortcuts |
-| Portable ZIP | Extract the entire folder and run `LiteraHub.WinForms.exe` |
-| SHA256SUMS.txt | Verify the downloaded installer or archive |
+<!-- Before publishing: replace each MEMBER placeholder everywhere with the correct GitHub username (without @). -->
+<div align="center">
 
-### Requirements
+<table>
+  <tr>
+    <td align="center"><a href="https://github.com/ImNatHarvey"><img src="https://github.com/ImNatHarvey.png" width="76" alt="@ImNatHarvey"/><br/><sub><b>@ImNatHarvey</b></sub></a></td>
+    <td align="center"><a href="https://github.com/xtyannn"><img src="https://github.com/xtyannn.png" width="76" alt="@xtyannn"/><br/><sub><b>@xtyannn</b></sub></a></td>
+    <td align="center"><a href="https://github.com/Leizelx"><img src="https://github.com/Leizelx.png" width="76" alt="@n4viii"/><br/><sub><b>@Leizelx</b></sub></a></td>
+  </tr>
+</table>
 
-- Supported Windows x64 environment compatible with .NET 10.
-- Microsoft SQL Server Express installed locally or an accessible compatible SQL Server instance.
-- Sufficient Windows-integrated SQL permissions for the intended operations.
+STI College · Bachelor of Science in Information Technology
 
-**SSMS is optional.** Visual Studio, Git, NuGet and a separate .NET runtime are not required by the self-contained release. SQL Server itself is not bundled.
+</div>
 
-For a new standalone installation, install SQL Server Express with the named instance `SQLEXPRESS` and ensure the service is running. Install LiteraHub, launch it and follow the first-time System Owner credential setup. The application creates and migrates the `LiteraHub` database when the configured server and permissions allow it. Closing SQL Server's installer or SSMS does not stop the database service.
+## Project preview
 
-The default configuration is `appsettings.json`:
-
-```json
-{
-  "Database": {
-    "Server": ".\\SQLEXPRESS",
-    "Name": "LiteraHub"
-  }
-}
-```
-
-Use the actual instance name if it differs. See the [installation and deployment guide](docs/DEPLOYMENT.md) for troubleshooting and upgrade instructions.
+<!-- INSERT PROJECT COVER HERE: Login screen. Drag the image onto a blank line below this comment in the GitHub editor. -->
+<img width="1080" height="630" alt="LiteraHub_Login" src="https://github.com/user-attachments/assets/0998f890-fc9f-4f89-a7db-488075e3c982" />
+<img width="1920" height="1080" alt="LiteraHub_StudentDashboard" src="https://github.com/user-attachments/assets/20bb3c1d-e271-4c4a-b562-01384834f6bf" />
+<img width="1920" height="1080" alt="LiteraHub_StudentBooks" src="https://github.com/user-attachments/assets/96b66a38-219d-4f5b-a0c3-96342c2ee7d4" />
+<img width="1920" height="1080" alt="LiteraHub_AdminDashboard" src="https://github.com/user-attachments/assets/7e9b4ef8-78e3-4370-8888-759fd94927e5" />
+<!-- ADD OR REPLACE GALLERY IMAGES: Administrator dashboard; Student dashboard; Student books. Keep only distinct, privacy-cleared images. -->
 
 ## Features
 
-| Area | Capabilities |
+| Module | Capabilities |
 | --- | --- |
 | Staff dashboard | Operational metrics, alerts and quick actions |
 | Catalog | Books, authors, categories, ISBN lookup and cover previews |
 | Physical inventory | Individual copy IDs, conditions, eligibility and history |
-| Students | Student records, offline PSGC addresses and account approval |
+| Students | Records, offline PSGC addresses and account approval |
 | Circulation | Borrowing, returns, reservations, renewals, fines and payment records |
-| Student portal | Browse, request, personal loans, renewals, fines, notifications and profile |
-| Reports | All Books, Books per Category, Author and Status; operational reports and PDF export |
+| Student portal | Browse, request, loans, renewals, fines, notifications and profile |
+| Reports | Books, category, author and status reports; operational reports and PDF export |
 | Security | BCrypt, recovery passkeys, role-based permissions and session validation |
-| Activity and notifications | Auditable operations, persistent notices and read states |
-| Owner settings | Library policies, backup, verification, test restore, live restore and factory reset |
-| Interface | Nine themes, reusable controls, compact and maximized layouts, branded taskbar icons |
+| Maintenance | Owner-only backup, verification, test restore, live restore and factory reset |
+| Interface | Nine themes, reusable controls, compact and maximized layouts |
 
-## Architecture and technology
+## Technology stack
 
-C# · .NET 10 · Windows Forms · SQL Server · Dapper · BCrypt · xUnit · Inno Setup
+| Layer | Technologies |
+| --- | --- |
+| Desktop | C#, .NET 10, Windows Forms |
+| Data | SQL Server, Dapper |
+| Security | BCrypt |
+| Testing and delivery | xUnit, Inno Setup |
+
+## Architecture
 
 ```text
 LiteraHub/
@@ -77,26 +80,48 @@ LiteraHub/
 └── LiteraHub.slnx
 ```
 
-## Development
+## Getting started
 
-Clone the repository, open `LiteraHub.slnx` in Visual Studio with .NET 10 desktop support, restore packages, set `LiteraHub.WinForms` as startup project and rebuild. Configure the SQL instance in the project's `appsettings.json` if required. Run the application and complete owner setup for a new database.
+### Install the release
+
+Requirements: supported Windows x64 environment and a local SQL Server Express or accessible compatible SQL Server instance. Sufficient Windows-integrated SQL permissions are required. SSMS is optional; Visual Studio, Git, NuGet and a separate .NET runtime are not required by the self-contained release. SQL Server is not bundled.
+
+1. Download the installer or portable ZIP from [Releases](https://github.com/ImNatHarvey/LiteraHub/releases). Verify against `SHA256SUMS.txt` if desired.
+2. Install SQL Server Express with the `SQLEXPRESS` instance for a new standalone installation and start its service.
+3. Install or extract LiteraHub, launch it and complete first-time System Owner setup. The app creates and migrates its database when the configured permissions allow it.
+
+Default `appsettings.json`:
+
+```json
+{
+  "Database": {
+    "Server": ".\\SQLEXPRESS",
+    "Name": "LiteraHub"
+  }
+}
+```
+
+Use the actual SQL instance name if different. See the [deployment guide](docs/DEPLOYMENT.md) for configuration and upgrade details.
+
+### Build from source
 
 ```powershell
 git clone https://github.com/ImNatHarvey/LiteraHub.git
 cd LiteraHub
 ```
 
-Run regression tests from the repository root on a development SQL Server instance with test database creation/cleanup permissions:
+Open `LiteraHub.slnx` in Visual Studio with .NET 10 desktop support. Restore NuGet packages, select `LiteraHub.WinForms` as the startup project, rebuild and run. Configure SQL and complete first-time owner setup as required.
+
+## Validation and maintenance
 
 ```powershell
-$env:LITERAHUB_TEST_SQL_SERVER = ".\SQLEXPRESS"; dotnet test -c Release
+$env:LITERAHUB_TEST_SQL_SERVER = ".\SQLEXPRESS"
+dotnet test -c Release
 ```
 
-Latest developer-reported Release regression (December 1, 2026): **162 passed, 0 failed, 0 skipped**. Without SQL configuration, integration tests may be skipped. Manual standalone, recovery, and final release acceptance were reported successful by the developer.
+Use a development SQL Server with test-database creation and cleanup permissions. The December 1, 2026 developer-reported Release regression was **162 passed, 0 failed, 0 skipped**; integration tests may skip without SQL configuration. This is a recorded result, not a new test run.
 
-## Security and recovery
-
-System Owner authorization is distinct from assignable roles. Use trusted library workstations; direct SQL access is a separate security boundary. Do not expose a privileged SQL connection to untrusted clients. Keep backups in protected storage and verify recovery before destructive operations. SQL backups do not include externally stored images. Automatic backup checks run during active owner sessions, not while the application is closed.
+Use trusted workstations. Direct SQL access is a separate security boundary. Store backups securely and verify recovery before destructive operations. Database backups exclude externally stored images. Automatic backup checks run during active owner sessions. Minor search-format and gender-substring issues remain deferred to maintenance.
 
 ## Documentation
 
@@ -106,18 +131,6 @@ System Owner authorization is distinct from assignable roles. Use trusted librar
 - [File map](docs/FILES.md)
 - [Installation and deployment](docs/DEPLOYMENT.md)
 - [Progress and acceptance evidence](docs/PROGRESS.md)
-- [Development roadmap](docs/ENHANCEMENT_ROADMAP.md)
-- [Known limitations and open questions](docs/OPEN_QUESTIONS.md)
+- [Enhancement roadmap](docs/ENHANCEMENT_ROADMAP.md)
+- [Known limitations](docs/OPEN_QUESTIONS.md)
 - [Maintenance handoff](docs/SESSION_HANDOFF.md)
-
-## Release status
-
-**Stable v1.0.0 was published December 1, 2026.** The installer, portable ZIP and SHA256 checksums are available on the [official release page](https://github.com/ImNatHarvey/LiteraHub/releases/tag/v1.0.0). RC1 remains available for release history. The planned initial development scope is complete; minor search-format and gender-substring issues are deferred to maintenance.
-
-## Development team
-
-- Josh Harvey Crisologo
-- Christian John Flores
-- John Eric Dela Cruz
-
-STI College Balagtas · Bachelor of Science in Information Technology
